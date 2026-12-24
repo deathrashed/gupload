@@ -203,3 +203,10 @@ def test_option_named_file_after_terminator_cannot_authorize_or_dispatch(
     assert plan["items"][0]["status"] == "planned"
     assert plan["items"][0]["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
     assert not (config_dir / "data").exists()
+
+
+def test_launcher_reports_its_name_and_version(offline_cli):
+    run, _, _, _ = offline_cli
+    version = run("--version")
+    assert (version.returncode, version.stdout) == (0, "gupload 0.1.0\n")
+    assert run("--help").stdout.startswith("usage: gupload ")

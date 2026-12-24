@@ -160,3 +160,19 @@ class MenuBehaviorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_confirmation_keeps_prompt_open_after_wrong_case(monkeypatch,capsys):
+    answers=iter(['execute','EXECUTE'])
+    monkeypatch.setattr(menu,'ask',lambda prompt:next(answers))
+    assert menu.confirm_exact('Review this plan') is True
+    assert 'capitals' in capsys.readouterr().out
+
+
+def test_queue_result_does_not_update_duplicate_added_after_batch_selection():
+    source='/tmp/gupload-fixture.png'
+    queue=[{'id':'chosen','source':source,'status':'pending'},
+           {'id':'added-later','source':source,'status':'pending'}]
+    menu.queue_results(queue,[source],{'items':[{'source':source,'status':'succeeded'}]},
+                       queue_ids={'chosen'})
+    assert [item['status'] for item in queue]==['completed','pending']

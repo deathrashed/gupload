@@ -1,6 +1,6 @@
 """Terminal styling for the gupload menu: one palette, one layout, stdlib only.
 
-Roles (never mix them on a line): frame violet · icons magenta · headings bold white ·
+Roles (never mix them on a line): frame warm white · icons magenta · headings bold white ·
 keys bold magenta · labels white · hints gray · defaults violet · status green/amber/red only.
 
 Colour switches off for NO_COLOR, GUPLOAD_PLAIN=1, TERM=dumb or a non-terminal stdout.
@@ -19,19 +19,20 @@ PURPLE = (176, 48, 240)     # #B030F0, the brand colour from the README
 VIOLET = (157, 124, 255)    # #9D7CFF, frames and defaults
 MAGENTA = (240, 80, 216)    # #F050D8, icons and hotkeys
 LILAC = (214, 196, 255)     # #D6C4FF, values worth a second look
-GRAY = (138, 136, 154)      # #8A889A, hints and secondary text
+GRAY = (163, 158, 178)      # #A39EB2, hints and secondary text
 DIM_GRAY = (92, 90, 106)    # #5C5A6A, punctuation and separators
+HINT_PURPLE = DIM_GRAY       # #5C5A6A, contextual hint copy
 WHITE = (245, 243, 255)     # #F5F3FF, labels and headings
 GREEN = (126, 224, 129)
 AMBER = (255, 190, 92)
 RED = (255, 99, 120)
 
-MAX_WIDTH = 92
+MAX_WIDTH = 127
 
 _NERD = {
     "upload": "\U000f0552", "cloud": "\U000f015f", "history": "\U000f02da", "star": "\U000f04ce",
     "queue": "\U000f0cb8", "template": "\U000f0219", "clipboard": "\U000f0147", "cog": "\U000f0493",
-    "help": "\U000f02d7", "folder": "\U000f024b", "file": "\U000f0214", "link": "\U000f0337",
+    "help": "\U000f02d7", "hint": "\U000f06e8", "folder": "\U000f024b", "file": "\U000f0214", "link": "\U000f0337",
     "search": "\U000f0349", "image": "\U000f02e9", "music": "\U000f075a", "artist": "\U000f0004",
     "arrow": "\U000f0142", "back": "\U000f004d", "ok": "\U000f05e0", "fail": "\U000f0159",
     "warn": "\U000f0028", "info": "\U000f02fd", "skip": "\U000f073a", "plan": "\U000f014e",
@@ -41,14 +42,14 @@ _NERD = {
 }
 _UNICODE = {
     "upload": "↑", "cloud": "☁", "history": "⟲", "star": "★", "queue": "≡", "template": "▤",
-    "clipboard": "▣", "cog": "⚙", "help": "?", "folder": "▸", "file": "▤", "link": "↗",
+    "clipboard": "▣", "cog": "⚙", "help": "?", "hint": "✧", "folder": "▸", "file": "▤", "link": "↗",
     "search": "⌕", "image": "▣", "music": "♪", "artist": "☻", "arrow": "›", "back": "‹",
     "ok": "✓", "fail": "✗", "warn": "!", "info": "i", "skip": "⊘", "plan": "◇", "lock": "◆",
     "trash": "✕", "plus": "+", "eye": "◉", "export": "⇥", "copy": "⧉", "retry": "↻", "bolt": "ϟ",
     "chart": "▥", "log": "▤", "quit": "⏻", "dot": "•",
 }
 _ASCII = {**{name: "*" for name in _UNICODE}, "arrow": ">", "back": "<", "ok": "+", "fail": "x",
-          "warn": "!", "info": "i", "skip": "-", "plus": "+", "help": "?", "dot": "."}
+          "warn": "!", "info": "i", "hint": "*", "skip": "-", "plus": "+", "help": "?", "dot": "."}
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -96,16 +97,26 @@ def visible_width(text: str) -> int:
 def _width() -> int:
     if FULLSCREEN:
         return _layout()[0] - _inset
-    return max(40, min(shutil.get_terminal_size((MAX_WIDTH, 24)).columns, MAX_WIDTH))
+    return max(24, min(shutil.get_terminal_size((MAX_WIDTH, 24)).columns, MAX_WIDTH))
 
 
 def _clip(text: str, limit: int) -> str:
+    """Clip terminal cells while retaining selection colors and resetting before the border."""
+    if limit <= 0:
+        return ""
     if visible_width(text) <= limit:
         return text
-    plain = strip(text)
-    while plain and visible_width(plain) > limit - 1:
-        plain = plain[:-1]
-    return plain + "…"
+    parts, used = [], 0
+    for token in re.findall(r"\x1b\[[0-9;]*m|.", text):
+        if _ANSI.fullmatch(token):
+            parts.append(token)
+            continue
+        cells = visible_width(token)
+        if used + cells > limit - 1:
+            break
+        parts.append(token)
+        used += cells
+    return "".join(parts) + "…" + ("\x1b[0m" if _ANSI.search(text) else "")
 
 
 def key(text: str) -> str:
@@ -125,7 +136,7 @@ def heading(glyph: str, text: str) -> str:
     return (paint(mark, MAGENTA) + " " if mark else "") + paint(text, WHITE, bold=True)
 
 
-def frame(title: str, lines: Iterable[str], *, subtitle: str = "", border=VIOLET,
+def frame(title: str, lines: Iterable[str], *, subtitle: str = "", border=WHITE,
           width: int | None = None) -> str:
     """A rounded panel of the standard width: title on the top edge, subtitle on the bottom-right."""
     if FULLSCREEN and _inset and width is None:
@@ -135,13 +146,13 @@ def frame(title: str, lines: Iterable[str], *, subtitle: str = "", border=VIOLET
     rounded = color_enabled() or "utf" in (getattr(sys.stdout, "encoding", "") or "").lower()
     tl, tr, bl, br, h, v = ("╭", "╮", "╰", "╯", "─", "│") if rounded else ("+", "+", "+", "+", "-", "|")
     edge = lambda s: paint(s, border)
-    title_text = f" {title} " if title else ""
+    title_text = f" {_clip(title, width - 6)} " if title else ""
     top = edge(tl + h) + title_text + edge(h * max(0, width - 3 - visible_width(title_text)) + tr)
     out = [top]
     for line in lines:
         line = _clip(line, inner)
         out.append(edge(v) + " " + line + " " * (inner - visible_width(line)) + " " + edge(v))
-    sub = f" {subtitle} " if subtitle else ""
+    sub = f" {_clip(subtitle, width - 6)} " if subtitle else ""
     out.append(edge(bl + h * max(0, width - 3 - visible_width(sub))) + sub + edge(h + br))
     return "\n".join(out)
 
@@ -188,32 +199,25 @@ def wrap_styled(line: str, width: int) -> list[str]:
 def menu(title: str, options: dict[str, str], *, glyph: str = "arrow",
          hints: dict[str, str] | None = None, icons: dict[str, str] | None = None,
          subtitle: str = "") -> str:
-    """Key · icon · label · hint rows inside a frame. `q` is drawn last, apart from the rest."""
+    """Concise key/icon/label rows; explanations belong in the contextual footer."""
     hints, icons = hints or {}, icons or {}
     rows = [(k, v) for k, v in options.items() if k != "q"]
-    labels = max((visible_width(v) for _, v in rows), default=0)
     keys = max((len(k) for k in options), default=1)
     lines = []
     for k, label in rows:
         mark = icon(icons.get(k, "dot"))
         cell = (paint(mark, VIOLET) + " ") if mark else ""
-        note = hints.get(k, "")
-        lines.append(f"{paint(k.rjust(keys), NUMBER, bold=True)}  {cell}{paint(label, WHITE)}"
-                     + (" " * (labels - visible_width(label) + 2) + hint(note) if note else ""))
-    if "q" in options:
-        mark = icon("back") if options["q"].lower() == "back" else icon("quit")
-        lines.append("")
-        lines.append(f"{paint('q'.rjust(keys), NUMBER, bold=True)}  {paint(mark, GRAY) + ' ' if mark else ''}{hint(options['q'])}")
+        lines.append(f"{paint(k.rjust(keys), NUMBER, bold=True)}  {cell}{paint(label, WHITE)}")
     return frame(heading(glyph, title), lines, subtitle=subtitle)
 
 
 class Prompt(str):
     """The text handed to input(), plus its parts so a full-screen form can lay them out itself."""
-    label = default = head = extra = ""
+    label = default = head = extra = placeholder = ""
 
 
 def prompt(label: str, *, options: Iterable[str] = (), default: str = "", example: str = "",
-           note: str = "") -> Prompt:
+           note: str = "", placeholder: str = "") -> Prompt:
     """`› Label (a/b) [default] e.g. … · note` — the text handed to input(). Long option lists collapse."""
     options = list(options)
     if len(options) > 5:
@@ -228,6 +232,7 @@ def prompt(label: str, *, options: Iterable[str] = (), default: str = "", exampl
         extra.append(hint(f"· {note}"))
     text = Prompt(paint(icon("arrow") or ">", MAGENTA, bold=True) + " " + " ".join(head + extra) + " ")
     text.label, text.default, text.head, text.extra = label, default, " ".join(head), " ".join(extra)
+    text.placeholder = placeholder
     return text
 
 
@@ -297,11 +302,12 @@ WORDMARK = (
     " ╚═════╝  ╚═════╝ ╚═╝     ╚══════╝ ╚═════╝ ╚═╝  ╚═╝╚═════╝ ",
 )
 NUMBER = (201, 182, 255)    # #C9B6FF, menu keys: light purple, so they never sit pink-on-pink beside an icon
-SELECTED = (199, 125, 255)  # #C77DFF, the highlighted row's label
+SELECTED = WHITE  # selected labels stay bright against muted inactive rows
 HERO_ROWS = 36              # terminals at least this tall get the big wordmark
 
 FULLSCREEN = False
 _margin = 0
+_last_layout_size = None
 _inset = 0                  # columns taken by the frame around an action page's content
 _page_section, _page_glyph = "", ""
 
@@ -406,9 +412,10 @@ def margin() -> str:
 
 
 def _layout() -> tuple[int, int]:
-    global _margin
+    global _margin, _last_layout_size
     size = shutil.get_terminal_size((MAX_WIDTH, 30))
-    width = max(40, min(size.columns - 2, MAX_WIDTH))
+    _last_layout_size = size
+    width = max(24, min(size.columns - 2, MAX_WIDTH))
     _margin = max(0, (size.columns - width) // 2) if FULLSCREEN else 0
     return width, size.lines
 
@@ -443,7 +450,11 @@ def header(section: str, *, tab: str = "", glyph: str = "upload", tagline: str =
     """The page header: a frame with the destination tab on its top edge, the wordmark (or a
     one-line title on short terminals) and the section badge cut into its bottom edge."""
     width, rows = _layout()
-    edge = lambda s: paint(s, VIOLET)
+    tab = _clip(tab, width - 10)
+    if rows < 28 or width < 67 or os.environ.get("GUPLOAD_COMPACT_HEADER", "").lower() in ("1", "true", "yes"):
+        return frame("G U P L O A D", [center(heading(glyph, section), width - 4),
+                     center(hint(tab or tagline), width - 4)], width=width).splitlines()
+    edge = lambda s: paint(s, WHITE)
     inner = width - 2
     lines: list[str] = []
     if tab:
@@ -464,7 +475,7 @@ def header(section: str, *, tab: str = "", glyph: str = "upload", tagline: str =
         title = (paint(icon("upload"), MAGENTA) + "  " if icon("upload") else "") \
             + paint("G U P L O A D", PURPLE, bold=True) + "   " + hint(tagline)
         lines.append(edge("│") + center(title, inner) + edge("│"))
-    badge = spaced(section)
+    badge = _clip(spaced(section), width - 10)
     mark = icon(glyph)
     badge_w = visible_width(badge) + 6
     left = (width - badge_w) // 2
@@ -483,8 +494,18 @@ def header(section: str, *, tab: str = "", glyph: str = "upload", tagline: str =
 
 
 def footer(entries: Iterable[tuple[str, str]]) -> str:
+    width = _width()
+    rows, current = [], ""
     sep = paint("  •  ", DIM_GRAY)
-    return center(sep.join(f"{key(k)} {hint(v)}" for k, v in entries))
+    for k, label in entries:
+        item = f"{key(k)} {hint(label)}"
+        if current and visible_width(current + sep + item) > width:
+            rows.append(center(current))
+            current = ""
+        current += (sep if current else "") + item
+    if current:
+        rows.append(center(current))
+    return "\n".join(rows)
 
 
 def clear() -> None:
@@ -505,6 +526,12 @@ def _read_token(fd: int) -> str:
     """One keypress from a terminal already in cbreak mode: a name from _SEQUENCES/_CONTROLS,
     'esc', or the typed character (UTF-8 decoded). Ctrl-C raises KeyboardInterrupt."""
     import select
+    size = shutil.get_terminal_size()
+    if _last_layout_size is not None and size != _last_layout_size:
+        return "resize"
+    while not select.select([fd], [], [], 0.1)[0]:
+        if shutil.get_terminal_size() != size:
+            return "resize"
     data = os.read(fd, 1)
     if not data:
         raise EOFError
@@ -537,7 +564,7 @@ def read_key() -> str:
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
     try:
-        tty.setcbreak(fd)
+        tty.setcbreak(fd, termios.TCSANOW)
         pressed = _read_token(fd)
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
@@ -558,7 +585,7 @@ def edit_line(render, scroll=None) -> str:
     buf: list[str] = []
     pos = 0
     try:
-        tty.setcbreak(fd)
+        tty.setcbreak(fd, termios.TCSANOW)
         _raw("\x1b[?25h")
         render("", 0)
         while True:
@@ -623,7 +650,6 @@ def menu_rows(options: dict[str, str], cursor: int, *, icons: dict[str, str] | N
     """The list inside a full-screen menu: `❯` and a brighter label mark the highlighted row."""
     icons, hints = icons or {}, hints or {}
     keys = [k for k in options if k != "q"]  # q/esc live in the footer, not in the list
-    labels = max((visible_width(options[k]) for k in keys), default=0)
     pointer = "❯" if color_enabled() or "utf" in (getattr(sys.stdout, "encoding", "") or "").lower() else ">"
     lines = []
     for index, k in enumerate(keys):
@@ -633,9 +659,135 @@ def menu_rows(options: dict[str, str], cursor: int, *, icons: dict[str, str] | N
         row = (paint(pointer, MAGENTA, bold=True) if on else " ") + " "
         row += paint(k, NUMBER, bold=True) + "  "
         row += (paint(mark, MAGENTA if on else VIOLET) + " ") if mark else ""
-        row += paint(label, SELECTED, bold=True) if on else paint(label, WHITE)
-        note = hints.get(k, "")
-        if note:
-            row += " " * (labels - visible_width(label) + 3) + paint(note, LILAC if on else GRAY)
+        row += paint(label, SELECTED, bold=True) if on else paint(label, GRAY)
         lines.append(row)
     return lines
+
+
+def menu_cards(options, cursor, *, icons=None, width=None):
+    """Natural-size framed actions, centered as a grid instead of stretched panels."""
+    width = width or _width()
+    entries = [(key, label) for key, label in options.items() if key != 'q']
+    if not entries:
+        return [], 1
+    longest = max(visible_width(label) + len(key) + 7 for key, label in entries)
+    cell_width = min(28, max(16, longest))
+    columns = max(1, min(5, (width + 3) // (cell_width + 3), len(entries)))
+    cell_width = min(cell_width, width)
+    rows = []
+    for start in range(0, len(entries), columns):
+        cells = []
+        for index, (key_, label) in enumerate(entries[start:start + columns], start):
+            selected = index == cursor
+            mark = icon((icons or {}).get(key_, 'dot'))
+            text = key(key_) + ' ' + (paint(mark, MAGENTA) + ' ' if mark else '')
+            text += paint(label.upper(), WHITE if selected else GRAY, bold=selected)
+            cells.append(frame('', [center(_clip(text, cell_width - 4), cell_width - 4)],
+                               border=MAGENTA if selected else WHITE, width=cell_width).splitlines())
+        for row in zip(*cells):
+            rows.append(center('   '.join(row), width))
+    return rows, columns
+
+
+def information(text, *, notices=(), width=None):
+    """A distinct, high-contrast information area below the selectable actions."""
+    width = width or _width()
+    body = [paint(line, HINT_PURPLE, bold=True) for line in wrap_styled(text, width - 4)[:2]]
+    body.extend(paint(_clip(line.strip(), width - 4), HINT_PURPLE) for line in notices[:2])
+    return frame('', body or [''], border=VIOLET, width=width)
+
+
+def attached_information(outer_lines, text, *, notices=(), top_right="", width=None, panel_width=None):
+    """Continue an outer panel into a larger, bottom-attached hint panel."""
+    width = width or _width()
+    inner = max(24, min(width - 8, panel_width or width - 16))
+    inner = min(width - 4, inner)
+    body_width = inner - 4
+    marker = icon('hint')
+    marker_width = visible_width(marker) + (1 if marker else 0)
+    text_width = max(1, body_width - marker_width)
+    body = [paint(line, HINT_PURPLE, bold=True) for line in wrap_styled(text, text_width)[:3]]
+    body.extend(paint(center(_clip(line.strip(), body_width), body_width), HINT_PURPLE) for line in notices[:2])
+    body = body or ['']
+    left = (width - inner) // 2
+    right = width - inner - left
+    edge = lambda value: paint(value, WHITE)
+    if top_right:
+        label_width = min(visible_width(top_right), max(1, width // 2 - 8))
+        label = _clip(strip(top_right), label_width)
+        badge_width = visible_width(label) + 6
+        badge_right = 2
+        badge_left = width - badge_width - badge_right
+        top_label = '  ' + paint(label, LILAC) + '  '
+        upper = edge('╭' + '─' * (badge_width - 2) + '╮')
+        connected = (edge('╭' + '─' * (badge_left - 1) + '┤') + top_label
+                     + edge('├' + '─' * (badge_right - 1) + '╮'))
+        lower = (edge('│') + ' ' * (badge_left - 1) + edge('╰' + '─' * (badge_width - 2) + '╯')
+                 + ' ' * (badge_right - 1) + edge('│'))
+        outer_lines = [' ' * badge_left + upper + ' ' * badge_right, connected, lower, *outer_lines[1:]]
+    result = list(outer_lines[:-1])
+    # The first hint line occupies the shared bottom edge; the larger inset panel continues below.
+    heading_text = body.pop(0) if body else ''
+    heading = _clip(paint(marker, MAGENTA, bold=True) + ' ' + center(heading_text, text_width)
+                    if marker else center(heading_text, body_width), inner - 4)
+    result.append(edge('│') + ' ' * (left - 1) + edge('╭' + '─' * (inner - 2) + '╮')
+                  + ' ' * (right - 1) + edge('│'))
+    result.append(edge('╰' + '─' * (left - 1) + '┤') + ' ' + heading
+                  + ' ' * (inner - 4 - visible_width(heading)) + ' ' + edge('├')
+                  + edge('─' * (right - 1) + '╯'))
+    for line in body:
+        clipped = center(_clip(line, body_width), body_width)
+        result.append(' ' * left + edge('│') + ' ' + clipped
+                      + ' ' * (body_width - visible_width(clipped)) + ' ' + edge('│')
+                      + ' ' * right)
+    result.append(' ' * left + edge('╰' + '─' * (inner - 2) + '╯') + ' ' * right)
+    return '\n'.join(result)
+
+
+def attached_frame(lines, *, top=(), bottom=(), width=None, border=WHITE):
+    """Inset framed badges into the panel edges, with cell-aware shared junctions."""
+    width = width or _width()
+    body = list(lines)
+    edge = lambda text: paint(text, border)
+
+    def badges(labels, align):
+        labels = list(labels)
+        if not labels:
+            return []
+        # Leave both outer corners intact and a cell between adjoining badges.
+        labels = labels[:max(1, (width - 4) // 7)]
+        cap = (width - 4 - (len(labels) - 1)) // len(labels)
+        cells = []
+        for label in labels:
+            text = ' ' + _clip(str(label), cap - 4) + ' '
+            cells.append((text, visible_width(text) + 2))
+        total = sum(size for _, size in cells) + len(cells) - 1
+        start = (width - total) // 2 if align == 'center' else width - total - 2
+        result = []
+        for text, size in cells:
+            result.append((start, text, size))
+            start += size + 1
+        return result
+
+    def row(cells, left, right, fill, cap_left, cap_right, text=False):
+        result = edge(left)
+        cursor = len(left)
+        for start, label, size in cells:
+            gap = fill * (start - cursor)
+            result += edge(gap) if fill == '─' else gap
+            result += edge(cap_left) + (label if text else edge('─' * (size - 2))) + edge(cap_right)
+            cursor = start + size
+        gap = fill * (width - len(right) - cursor)
+        return result + (edge(gap) if fill == '─' else gap) + edge(right)
+
+    upper, lower = badges(top, 'center'), badges(bottom, 'right')
+    output = ([row(upper, '', '', ' ', '╭', '╮'),
+               row(upper, '╭', '╮', '─', '┤', '├', True),
+               row(upper, '│', '│', ' ', '╰', '╯')] if upper else [edge('╭' + '─' * (width - 2) + '╮')])
+    for line in body:
+        clipped = _clip(line, width - 4)
+        output.append(edge('│') + ' ' + clipped + ' ' * (width - 4 - visible_width(clipped)) + ' ' + edge('│'))
+    output.extend([row(lower, '│', '│', ' ', '╭', '╮'),
+                   row(lower, '╰', '╯', '─', '┤', '├', True),
+                   row(lower, '', '', ' ', '╰', '╯')] if lower else [edge('╰' + '─' * (width - 2) + '╯')])
+    return '\n'.join(output)

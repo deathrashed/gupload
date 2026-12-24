@@ -53,9 +53,9 @@ def test_url_plan_keeps_source_basename_and_is_unresolved():
 
 
 def test_missing_remote_only_404_is_treated_as_absent(monkeypatch):
-    monkeypatch.setattr(gupload, "api_request", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("GET -> 404")))
+    monkeypatch.setattr(gupload, "api_request", lambda *args, **kwargs: (_ for _ in ()).throw(gupload.GitHubError("GET", "offline", 404)))
     assert gupload._github_contents({"owner": "o", "repo": "r"}, "token", "uploads/a") is None
-    monkeypatch.setattr(gupload, "api_request", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("GET -> 403")))
+    monkeypatch.setattr(gupload, "api_request", lambda *args, **kwargs: (_ for _ in ()).throw(gupload.GitHubError("GET", "offline", 403)))
     with pytest.raises(RuntimeError, match="403"):
         gupload._github_contents({"owner": "o", "repo": "r"}, "token", "uploads/a")
 
@@ -65,15 +65,15 @@ def test_saved_plan_checks_source_hash_destination_and_integrity(tmp_path):
     source.write_text("original")
     cfg = {"owner": "owner", "repo": "repo", "dedup_strategy": "none"}
     plan = gupload.build_plan([str(source)], cfg)
-    plan["plan_sha256"] = gupload._plan_integrity(plan)
+    plan["plan_sha256"] = gupload.plan_integrity(plan)
     saved = tmp_path / "plan.json"
     saved.write_text(json.dumps(plan))
-    assert gupload._load_saved_plan(str(saved), cfg)["items"][0]["sha256"] == plan["items"][0]["sha256"]
+    assert gupload.load_saved_plan(str(saved), cfg)["items"][0]["sha256"] == plan["items"][0]["sha256"]
     source.write_text("changed")
     with pytest.raises(ValueError, match="changed or is missing|changed since planning"):
-        gupload._load_saved_plan(str(saved), cfg)
+        gupload.load_saved_plan(str(saved), cfg)
     with pytest.raises(ValueError, match="destination"):
-        gupload._load_saved_plan(str(saved), {**cfg, "repo": "other"})
+        gupload.load_saved_plan(str(saved), {**cfg, "repo": "other"})
 
 
 def test_atomic_state_update_preserves_existing_records(tmp_path):
@@ -98,7 +98,7 @@ def test_final_path_collision_skip_rename_and_update(tmp_path, monkeypatch):
     cfg = {"owner": "owner", "repo": "repo", "dedup_strategy": "none"}
     plan = gupload.build_plan([str(source)], cfg, names=["custom"])
     item = plan["items"][0]
-    blob_sha = gupload._git_blob_sha(str(source))
+    blob_sha = gupload.source_blob_sha(str(source))
     existing = {"sha": blob_sha, "download_url": "https://cdn.test/uploads/custom.txt"}
     monkeypatch.setattr(gupload, "_github_contents", lambda _cfg, _token, path: existing if path == item["remote_path"] else None)
 
@@ -129,8 +129,9 @@ def test_retry_plan_excludes_items_with_later_success(monkeypatch):
     still_failed = {"item_id": "two", "status": "failed", "source": "/tmp/b", "sha256": "y",
                     "owner": "owner", "repo": "repo", "branch": "main"}
     monkeypatch.setattr(gupload, "read_history", lambda: [failed, success, still_failed])
+    gupload.mimetypes.init()
     monkeypatch.setattr(gupload.os.path, "isfile", lambda _path: True)
-    monkeypatch.setattr(gupload, "_sha256_file", lambda path: "x" if path.endswith("a") else "y")
+    monkeypatch.setattr(gupload, "source_sha256", lambda path: "x" if path.endswith("a") else "y")
     monkeypatch.setattr(gupload.os.path, "getsize", lambda _path: 1)
     plan = gupload.build_retry_plan({"owner": "owner", "repo": "repo"})
     assert [item["item_id"] for item in plan["items"]] == ["two"]

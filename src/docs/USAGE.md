@@ -110,6 +110,11 @@ Folder precedence is explicit `--path`, selected preset, configured filename rul
 then automatic category/artist/image/script routing. Custom names still take part in routing and
 collision handling. A custom name is not a custom path.
 
+Legacy `dedup_strategy` and `append_short_hash` settings are no longer used. Collision policies
+perform remote checks only when requested; destination routing never hashes a file for its name.
+The example config also omits the unused `continue_on_error` and `verbose` settings and includes
+`download_max_mb` (512 MiB by default). Existing user configuration is left untouched.
+
 `use_path_for_generic_names` derives useful names for generic images such as `cover.jpg`.
 `use_audio_metadata` reads artist/title tags when support is installed; `use_path_for_audio_names`
 provides path-based artist/title naming. `organize_by_artist` groups recognized music-related images
@@ -186,11 +191,11 @@ Successful execution can copy the resulting links to the clipboard; offline plan
 
 The menu provides file/URL/folder and artist-asset selection; names and destination overrides;
 presets and saved templates; category and artist browsing; history search/export and galleries;
-favorites; queue management; config, logs, stats, and help. Remote browsing is an explicit read-only
-action and is not performed just by opening the menu.
+favorites; queue management; settings, logs, stats, and help. Browse fetches a listing only after
+you open it; changing a remote file still requires a reviewed plan and exact `EXECUTE`.
 
 On a terminal the menu takes over the page like a TUI (the alternate screen, so your scrollback is
-untouched when it quits): a header with the destination repository and the current section, a list
+untouched when it quits): a header with the current section, a list
 you move through with `↑`/`↓` (or `j`/`k`) and pick with Enter or the row's number or letter, and a
 key-hint footer. `q`, `b`, `esc` or backspace go back. Picking an action opens its own framed page:
 what it prints and each answer stay in the frame, questions are typed on a framed input row (`←`/`→`,
@@ -199,8 +204,92 @@ menu. Short messages carry onto the next menu; longer output stays on the action
 is pressed. `Ctrl-C` leaves gupload. `GUPLOAD_FULLSCREEN=0`, or a non-terminal stdin or
 stdout, keeps the scrolling menu, where each line is typed and a mistyped key re-asks. Before anything uploads, the menu shows a plan card
 (destination, names, size, transport, collisions, warnings); type `json` at the EXECUTE prompt to see
-the full plan, `EXECUTE` to upload, or press Enter to cancel. Results come back as a card with each
+the full plan, `EXECUTE` to upload, or press Enter to cancel. A mistyped confirmation stays open
+with guidance; it never authorizes an upload. Short split panes retain the input field even when
+shortcut hints wrap. Results come back as a card with each
 item's status and links (`GUPLOAD_MENU_JSON=1` also prints the raw JSON).
+
+Artist artwork selection is shared by the menu and `upload-artist-assets.sh`. Covers (`cover`,
+`artwork`, or `art`, case-insensitive) are found recursively; `logo` and `artist` files are selected
+only at the artist root. Any supported image extension is accepted. Symlinked files and child
+directories are excluded. This broadens the shell helper's former exact filenames and restricts
+the menu's former recursive logo/photo search to match the artist-root rule.
+
+In fullscreen menus, press `/` to filter action names and descriptions. Enter finishes editing
+the filter; a second Enter opens the highlighted match. Esc clears an active filter before going
+back. `?` opens contextual help and returns to the same selection. Short windows keep the selected
+menu row and footer visible; idle menus and input fields redraw after resizing. Warm-white frames
+and brighter selected labels separate structure from Gupload's purple/magenta actions. Layouts
+remain centered and grow to 127 columns; working lists stop at 103 columns. `GUPLOAD_COMPACT_HEADER=1` forces the compact header;
+it is also used automatically below 28 rows or 67 columns.
+
+Navigation uses individual framed actions when there is room, with a compact list fallback on
+short terminals. Main labels are Upload, Browse, History, Favorites, Queue, Templates, Monitor,
+Settings and Help. Row descriptions are omitted; the selected action's explanation and notices sit inside a
+plain, contrasting frame below the actions, without a redundant heading or repeated path. The arrow keys navigate the card grid, and Enter opens the selected action. List
+screens retain a framed selection area and a framed filter field. On taller terminals, titles,
+filters and path/status values use small inset boxes joined directly into the parent border.
+Short panes use compact frames so input and shortcut rows remain visible.
+
+### Browse actions
+
+Select a folder to enter it or a file to open its action menu:
+
+| Action | Result |
+| --- | --- |
+| GitHub | Open the selected file or current folder in the default browser. |
+| Chrome | Open GitHub's viewer in a separate Chrome app window; no PWA installation. |
+| Download | Save an authenticated copy to your chosen path, without overwriting an existing file. |
+| View | Download a retained temporary copy; preview UTF-8 text in the TUI or open supported media/documents in their default viewer. |
+| Edit | Download a working copy, open the editor, then review a plan that updates the exact remote path. |
+| Copy | Copy the GitHub file URL. |
+| Checkout | Download the current folder and its subfolders into an editable local workspace. |
+| Workspaces | Reopen, review, sync, or remove a retained folder workspace. |
+
+Folder screens also offer Refresh and Up. The `/` filter matches filenames and full paths.
+Temporary working copies remain in the OS temporary directory and their path is shown. They are
+kept after cancellation or failure so an external viewer can finish opening them and edits are
+recoverable; the OS may eventually clear temporary storage.
+
+Edit uses `VISUAL`, then `EDITOR`, with TextEdit as the macOS fallback. After saving, select Review,
+inspect the update plan and type exact `EXECUTE` to publish. No change is uploaded automatically.
+If the repository/branch/prefix changed during editing, the plan is refused. If the remote file
+changed or disappeared, the upload is refused; refresh and reconcile your retained copy first.
+Failed retries retain this remote identity check. Oversized edits cannot silently become release
+assets instead of replacing the selected contents file.
+
+### Edit a remote folder locally
+
+Browse into the folder you want, then choose **Checkout**. Gupload downloads only that folder's
+repository files at one branch commit and opens the local `files` folder. You can add, edit, move,
+rename, or remove files in Finder or another file manager. The workspace is retained under
+`${XDG_DATA_HOME:-~/.local/share}/gupload/workspaces/` until you choose **Remove local** and type
+`DELETE LOCAL`; it is not removed automatically after a sync.
+
+Choose **Workspaces** in Browse to return to a copy later. Select **Review sync** to compare it
+with its checkout. The review lists additions, updates, and deletions; a rename is shown as an
+addition plus a deletion. Type exact `EXECUTE` to publish the reviewed changes, or press Enter to
+keep the local copy without publishing. Gupload rechecks the files and the destination after review,
+then creates a single Git commit and updates the branch without force, using an atomic check that
+the branch still points to the checkout commit. If the branch has moved since checkout, the sync
+stops; keep your working copy and reconcile it with a fresh checkout.
+If the remote listing fails, Browse still offers **Workspaces** so local copies can be opened or reviewed.
+
+A failed or interrupted checkout retains its partial files and reports their path. It appears as
+incomplete in **Workspaces**, where **Resume download** checks existing files against the original
+snapshot and fetches the missing files. It cannot be synced until the checkout completes. If an
+existing partial file differs, Gupload leaves it untouched and asks you to resolve it before resuming.
+Folder workspaces cover repository files, not Release attachments;
+Git does not preserve empty directories. Symlinks and submodules are rejected. New or edited files
+must fit the repository contents size limit; sensitive source names follow the normal upload rules.
+Moving an unchanged file reuses its existing Git blob. The [Git trees API](https://docs.github.com/en/rest/git/trees)
+and [guarded ref update](https://docs.github.com/en/graphql/reference/git#updaterefs) apply the approved folder changes together.
+
+Downloads use the authenticated raw contents request and honor `download_max_mb`. GitHub's
+[contents endpoint](https://docs.github.com/en/rest/repos/contents) supports files up to 100 MB and
+lists at most 1,000 entries per directory. Browse currently covers repository contents, not release
+attachments. Non-text editing depends on the editor you select; unrecognized binary previews are
+left as retained downloads rather than executed.
 
 Colour is truecolor purple/violet/magenta on gray and white, and switches off for `NO_COLOR`,
 `GUPLOAD_PLAIN=1`, `TERM=dumb` or a non-terminal stdout (`FORCE_COLOR=1` forces it on). Icons follow
@@ -231,14 +320,15 @@ On macOS, native dialogs accept file selections or a URL, custom names, destinat
 link formats, and collision policy. You can view a plan or cancel; publication requires its own
 confirmation. Finder selections can be supplied as workflow inputs.
 
-The bundled Quick Actions are:
+`./install.sh` installs three Quick Actions into `~/Library/Services` and keeps any that already
+exist under the same name:
 
-- `src/data/gupload.workflow`: dialog-based selections, text entry, and plan review.
-- `src/data/gupload-direct.workflow`: direct plan-first invocation with selected files.
+- **Gupload** (`gupload.workflow`): uploads the selection at once with your configured defaults.
+- **Gupload (Options)**: the same action opening the dialogs, with a confirmation before upload.
+- **Gupload (Plan)** (`gupload-direct.workflow`): preview only; never uploads.
 
-Installing a Quick Action into `~/Library/Services` is a separate user action: open the bundled
-workflow in Finder and follow macOS's installation prompt. Existing installed workflows are not
-replaced by editing these source bundles.
+To update an installed action, remove it in Finder and run the installer again. On Linux the
+installer adds the Dolphin **GUpload** menu with *Upload with options…* and *Preview*.
 
 Launcher lookup checks executable `GUPLOAD_BIN`, then `~/.local/bin/gupload`, `~/bin/gupload`,
 and `gupload` on `PATH`. If none is found, macOS asks you to choose `src/bin/gupload`.

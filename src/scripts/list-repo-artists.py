@@ -3,12 +3,12 @@
 import json
 import os
 import sys
-import urllib.parse
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
 
 from gupload import api_request, get_token, load_config
+from gupload_github import GitHubRepo
 
 
 def _warn(message):
@@ -16,11 +16,7 @@ def _warn(message):
 
 
 def _contents_url(cfg, path):
-    owner = cfg["owner"]
-    repo = cfg["repo"]
-    branch = cfg.get("branch", "main")
-    encoded_path = "/".join(urllib.parse.quote(part, safe="") for part in path.split("/"))
-    return f"https://api.github.com/repos/{owner}/{repo}/contents/{encoded_path}?ref={urllib.parse.quote(branch, safe='')}"
+    return GitHubRepo(cfg, "").contents_url(path)
 
 
 def _upload_root(cfg):
@@ -29,7 +25,7 @@ def _upload_root(cfg):
 
 
 def _contents(cfg, path):
-    result = api_request("GET", _contents_url(cfg, path), get_token(cfg))
+    result = GitHubRepo(cfg, get_token(cfg), request=api_request).contents(path)
     if result is None:
         raise RuntimeError(f"GitHub returned no contents for {path}")
     if not isinstance(result, list):

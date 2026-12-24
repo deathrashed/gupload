@@ -2,8 +2,6 @@
 """Portable platform adapters and the explicit publish dialog for gupload."""
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import os
 import platform
@@ -41,11 +39,10 @@ def _linux_gui_session() -> bool:
     )
 
 def clipboard_available() -> bool:
-    """Report whether this platform has a recognized clipboard utility."""
+    """Report whether this platform has a recognized clipboard reader."""
     names = {
-        "Darwin": ("pbpaste", "pbcopy"),
-        "Linux": ("wl-paste", "wl-copy", "xclip", "xsel",
-                  "termux-clipboard-get", "termux-clipboard-set"),
+        "Darwin": ("pbpaste",),
+        "Linux": ("wl-paste", "xclip", "xsel", "termux-clipboard-get"),
     }.get(platform.system(), ())
     return any(shutil.which(name) for name in names)
 
@@ -274,31 +271,6 @@ def _core_module():
     return gupload
 
 
-def _invoke_core(core, argv: Sequence[str]) -> tuple[int, str, str]:
-    stdout = io.StringIO()
-    stderr = io.StringIO()
-    status = 0
-    try:
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            status = int(core.main(list(argv)) or 0)
-    except SystemExit as exc:
-        status = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 2)
-    except Exception as exc:
-        status = 2
-        stderr.write(f"{type(exc).__name__}: {exc}\n")
-    return status, stdout.getvalue(), stderr.getvalue()
-
-
-def _decode_output(text: str) -> dict:
-    try:
-        value = json.loads(text)
-    except (ValueError, TypeError) as exc:
-        raise ValueError("Gupload did not return a complete JSON plan.") from exc
-    if not isinstance(value, dict):
-        raise ValueError("Gupload returned a JSON value that is not a plan object.")
-    return value
-
-
 def _preset_names(core) -> list[str]:
     from gupload_state import config_path
 
@@ -314,7 +286,10 @@ def _show_failure(title: str, stdout: str, stderr: str, plan: Optional[dict] = N
     if stderr.strip():
         parts.append(stderr.strip())
     if plan is not None:
-        parts.append(json.dumps(plan, ensure_ascii=False, indent=2))
+        errors = list(plan.get("errors") or [])
+        errors.extend(f"{item.get('source_name', 'File')}: {item['error']}"
+                      for item in plan.get("items", []) if item.get("error"))
+        parts.extend(dict.fromkeys(errors))
     elif stdout.strip():
         parts.append(stdout.strip())
     _show_message(title, "\n\n".join(parts) or "Gupload failed without diagnostic output.")
@@ -401,11 +376,54 @@ def _review_saved_plan(plan: dict, plan_file: Path, expected_account: Optional[s
                 return False
 
 
+def finder_upload(argv: Optional[Sequence[str]] = None) -> int:
+    """Upload Finder selections using configured defaults without interactive prompts."""
+    values = list(argv or [])
+    if values and values[0] == "--":
+        values = values[1:]
+    try:
+        inputs = []
+        for value in normalize_inputs(values):
+            path = Path(value).expanduser()
+            if path.is_dir():
+                inputs.extend(str(p) for p in sorted(path.rglob("*")) if p.is_file() and not p.is_symlink())
+            else:
+                inputs.append(str(path))
+        if not inputs:
+            raise ValueError("No files found in the Finder selection.")
+        core = _core_module()
+        cfg = core.load_config()
+        plan = core.prepare_plan(inputs, cfg)
+        if core.plan_failed(plan):
+            _show_failure("Gupload plan failed", "", "", plan)
+            return 1
+        destination = plan.get("destination", {})
+        owner, repo = destination.get("owner"), destination.get("repo")
+        if not owner or not repo:
+            raise ValueError("Configure a GitHub owner and repository first.")
+        result = core.run_plan(plan, cfg, expect_repo=f"{owner}/{repo}")
+        if core.plan_failed(result):
+            _show_failure("Gupload execution failed", "", "", result)
+            return 1
+        if platform.system() == "Darwin":
+            _osascript('on run argv\n display notification (item 1 of argv) with title "Gupload"\nend run',
+                       f"Finished processing {len(result['items'])} file(s).")
+        return 0
+    except (OSError, RuntimeError, ValueError, ImportError) as exc:
+        _show_message("Gupload error", str(exc))
+        return 2
+
+
 def dialog_main(argv: Optional[Sequence[str]] = None) -> int:
     """Review and apply one saved offline plan; publication requires confirmation."""
     values = list(argv or [])
     separator = values.index("--") if "--" in values else -1
     source_values = values[separator + 1:] if separator >= 0 else values
+    flags = values[:separator] if separator >= 0 else values
+    if "--plan" in flags:
+        if separator < 0:
+            source_values = [value for value in source_values if value != "--plan"]
+        return _dialog_preview(source_values)
     try:
         inputs = list(source_values)
         if not inputs:
@@ -423,13 +441,13 @@ def dialog_main(argv: Optional[Sequence[str]] = None) -> int:
             return 0
         inputs = normalize_inputs(inputs)
 
-        options = []
+        options = {}
         if len(inputs) == 1:
             name = _dialog_text("Gupload", "Custom filename (leave blank for automatic name)")
             if name is None or name == "__GUPLOAD_CANCEL__":
                 return 0
             if name.strip():
-                options.append("--name=" + name.strip())
+                options["names"] = [name.strip()]
 
         core = _core_module()
         choices = ["Automatic routing", "Custom path"] + [
@@ -442,52 +460,35 @@ def dialog_main(argv: Optional[Sequence[str]] = None) -> int:
             path = _dialog_text("Gupload destination", "Destination path under uploads/", "images/covers")
             if path is None or path == "__GUPLOAD_CANCEL__" or not path.strip():
                 return 0
-            options.append("--path=" + path.strip())
+            options["path"] = path.strip()
         elif destination.startswith("Preset: "):
-            options.append("--preset=" + destination[len("Preset: "):])
+            options["preset"] = destination[len("Preset: "):]
 
         fmt = _dialog_choice("Gupload format", "Output format", ["Automatic", "mdlink", "mdimage", "literal", "html", "jsdelivr"])
         if fmt is None or fmt == "__GUPLOAD_CANCEL__":
             return 0
         if fmt != "Automatic":
-            options.append("--format=" + fmt)
+            options["formats"] = [fmt]
 
         collision = _dialog_choice("Gupload collision", "Existing-file policy", ["skip-identical", "rename", "update"])
         if collision is None or collision == "__GUPLOAD_CANCEL__":
             return 0
-        options.append("--collision=" + collision)
+        options["collision"] = collision
 
         with tempfile.TemporaryDirectory(prefix="gupload-plan-") as directory:
             plan_file = Path(directory) / "reviewed-plan.json"
-            plan_status, plan_stdout, plan_stderr = _invoke_core(
-                core, [*options, "--save-plan", str(plan_file), "--json", "--", *inputs]
-            )
-            try:
-                printed_plan = _decode_output(plan_stdout)
-                with plan_file.open(encoding="utf-8") as stream:
-                    plan = json.load(stream)
-                if not isinstance(plan, dict) or printed_plan != plan:
-                    raise ValueError("Saved plan differs from the plan shown by gupload.")
-            except (OSError, ValueError, TypeError) as exc:
-                _show_failure(
-                    "Gupload plan failed", plan_stdout, plan_stderr,
-                    {"errors": [str(exc)]},
-                )
-                return plan_status or 2
-
-            failed_items = [
-                item for item in plan.get("items", [])
-                if item.get("status") == "failed" or item.get("error")
-            ]
-            if plan_status or plan.get("errors") or failed_items:
-                _show_failure("Gupload plan failed", plan_stdout, plan_stderr, plan)
-                return plan_status or 1
+            cfg = core.load_config()
+            plan = core.prepare_plan(inputs, cfg, **options)
+            core.save_plan(plan, plan_file)
+            if core.plan_failed(plan):
+                _show_failure("Gupload plan failed", "", "", plan)
+                return 1
 
             destination = plan.get("destination", {})
             owner, repo = destination.get("owner"), destination.get("repo")
             if not isinstance(owner, str) or not owner or not isinstance(repo, str) or not repo:
                 _show_failure(
-                    "Gupload plan failed", plan_stdout, plan_stderr,
+                    "Gupload plan failed", "", "",
                     {"errors": ["Plan does not contain a valid repository destination."]},
                 )
                 return 2
@@ -503,31 +504,36 @@ def dialog_main(argv: Optional[Sequence[str]] = None) -> int:
             if publish != "Publish now":
                 return 0
 
-            execute_status, execute_stdout, execute_stderr = _invoke_core(
-                core, [
-                    "--apply-plan", str(plan_file), "--execute",
-                    "--expect-repo", f"{owner}/{repo}", "--json",
-                ]
-            )
-            if execute_stdout:
-                sys.stdout.write(execute_stdout)
-                sys.stdout.flush()
-            if execute_stderr:
-                sys.stderr.write(execute_stderr)
-                sys.stderr.flush()
-            if execute_status:
-                try:
-                    result = _decode_output(execute_stdout) if execute_stdout.strip() else None
-                except ValueError:
-                    result = None
-                _show_failure("Gupload execution failed", execute_stdout, execute_stderr, result)
-            return execute_status
+            result = core.apply_saved_plan(
+                plan_file, core.load_config(), expect_repo=f"{owner}/{repo}")
+            print(json.dumps(result, ensure_ascii=False))
+            status = int(core.plan_failed(result))
+            if status:
+                _show_failure("Gupload execution failed", "", "", result)
+            return status
     except (OSError, RuntimeError, ValueError, ImportError) as exc:
         print(f"gupload dialog: {exc}", file=sys.stderr)
         try:
             _show_message("Gupload dialog error", str(exc))
         except (OSError, RuntimeError, subprocess.SubprocessError) as display_exc:
             print(f"gupload dialog: native error display failed: {display_exc}", file=sys.stderr)
+        return 2
+
+
+def _dialog_preview(inputs: Sequence[str]) -> int:
+    """Show the offline plan for a file-manager selection; never publishes."""
+    try:
+        core = _core_module()
+        cfg = core.load_config()
+        plan = core.prepare_plan(normalize_inputs(list(inputs)), cfg)
+        if core.plan_failed(plan):
+            _show_failure("Gupload plan failed", "", "", plan)
+            return 1
+        summary = _format_plan_summary(plan, cfg.get("expected_account"))
+        _show_message("Gupload preview", summary.rsplit("\nChoose Continue", 1)[0])
+        return 0
+    except (OSError, RuntimeError, ValueError, ImportError) as exc:
+        _show_message("Gupload error", str(exc))
         return 2
 
 
@@ -548,3 +554,27 @@ end run''', title, message)
         return "Continue" if _run(["kdialog", "--msgbox", message, "--title", title]).returncode == 0 else None
     print(f"\n{title}\n{message}")
     return "Continue"
+
+
+def open_target(target: str, *, app_window: bool = False) -> bool:
+    """Open a URL/file, or a separate Chrome app window; never install a PWA."""
+    if app_window:
+        if platform.system() == 'Darwin':
+            if not Path('/Applications/Google Chrome.app').is_dir():
+                return False
+            command = ['open', '-na', 'Google Chrome', '--args', '--app=' + target]
+        else:
+            chrome = next((path for name in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser')
+                           if (path := shutil.which(name))), None)
+            if not chrome:
+                return False
+            subprocess.Popen([chrome, '--app=' + target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+    elif platform.system() == 'Darwin':
+        command = ['open', '--', target]
+    elif platform.system() == 'Windows':
+        os.startfile(target)
+        return True
+    else:
+        command = ['xdg-open', target]
+    return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0
