@@ -5,8 +5,9 @@ permissions:
 jobs:
   verify:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-22.04, macos-latest]  # 22.04 still ships Python 3.9
         python: ['3.9', '3.14']
     runs-on: ${{ matrix.os }}
     steps:
