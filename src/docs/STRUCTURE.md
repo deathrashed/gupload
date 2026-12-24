@@ -8,7 +8,12 @@ gupload/
 │   ├── bin/
 │   │   └── gupload                  # Portable Python launcher; plan-first by default
 │   ├── scripts/
-│   │   ├── gupload.py               # Planning, routing, collisions, transport, CLI
+│   │   ├── gupload.py               # Public plan lifecycle, source inspection, collisions, CLI
+│   │   ├── gupload_routing.py       # Pure destinations from recorded source facts
+│   │   ├── gupload_github.py        # Repository operations and HTTP transport
+│   │   ├── gupload_browse.py        # Retained remote copies and reviewed edits
+│   │   ├── gupload_workspace.py     # Folder checkouts and reviewed atomic Git commits
+│   │   ├── gupload_assets.py        # Shared artist artwork discovery
 │   │   ├── gupload_state.py         # XDG paths and atomic serialized JSON state
 │   │   ├── gupload_menu.py          # Terminal workflows using the shared engine
 │   │   ├── gupload_platform.py      # Desktop dialogs, selections, clipboard, Keychain
@@ -20,8 +25,8 @@ gupload/
 │   ├── data/
 │   │   ├── config.example.json      # Safe template; no real credentials
 │   │   ├── assets/                  # README and workflow artwork
-│   │   ├── gupload.workflow/        # Dialog-driven macOS Quick Action
-│   │   └── gupload-direct.workflow/ # Direct, plan-first macOS Quick Action
+│   │   ├── gupload.workflow/        # Immediate-upload macOS Quick Action
+│   │   └── gupload-direct.workflow/ # Preview-only macOS Quick Action
 │   ├── docs/                        # Usage guide and development notes
 │   └── tests/                       # Offline behavior and workflow regression tests
 ├── uploads/                         # Tracked, publicly hosted assets
@@ -30,7 +35,7 @@ gupload/
 ├── requirements.txt                 # Optional content-detection dependency
 ├── requirements-dev.txt             # Test dependencies
 ├── .gitignore
-├── CLAUDE.md
+├── GLOSSARY.md                      # Upload domain language
 └── README.md
 ```
 
@@ -45,9 +50,16 @@ File arguments, stdin paths, and decoded `file://` inputs reach the same engine.
 
 ### Upload engine
 
-`src/scripts/gupload.py` owns filename generation, taxonomy/preset selection, complete destination
-paths, transport selection, collision decisions, explicit execution, and link formatting.
-Preview, CLI execution, terminal menu, and desktop dialogs share those decisions.
+`src/scripts/gupload.py` owns source inspection, preset selection, planning, collision decisions,
+explicit execution, and link formatting. CLI, terminal menu and desktop dialogs share its public
+plan operations without capturing or parsing CLI output. See [Architecture](ARCHITECTURE.md).
+
+`gupload_routing.py` chooses destinations from recorded source facts without reading files.
+`gupload_github.py` owns repository URLs, request headers, HTTP errors and release transfers;
+transaction policy remains in the upload engine. `gupload_assets.py` shares artwork selection
+between the shell helper and terminal menu.
+`gupload_workspace.py` manages retained folder checkouts and reviews a snapshot against local files
+before publishing the resulting changes as a single non-force Git commit.
 
 Offline plans do not contact GitHub, download URL inputs, retrieve tokens, write history, or copy
 output to the clipboard. Execution requires `--execute` and an approved destination. Explicit
@@ -79,8 +91,8 @@ templates, destination presets, history and galleries, favorites, and explicit r
 terminal fallback when a graphical session is unavailable. Clipboard support covers macOS, Wayland,
 X11, and Termux. Mac-only tools are not required for Linux CLI/menu operation.
 
-The Automator bundles are source assets. Installing them into `~/Library/Services` is a deliberate
-user action; development checks never register workflows or change system settings automatically.
+`install.sh` installs the Automator bundles into `~/Library/Services` on macOS. Development checks
+run it only against a temporary home.
 
 ## Verification
 

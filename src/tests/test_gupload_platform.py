@@ -62,6 +62,16 @@ def test_clipboard_get_uses_linux_paste_utility(monkeypatch):
     assert platform_adapter.clipboard_get() == "https://example.test/a b"
 
 
+@pytest.mark.parametrize(('system','writer','reader'), [('Darwin','pbcopy','pbpaste'),
+                                                       ('Linux','wl-copy','wl-paste')])
+def test_clipboard_monitor_requires_a_reader(monkeypatch,system,writer,reader):
+    monkeypatch.setattr(platform_adapter.platform,'system',lambda:system)
+    monkeypatch.setattr(platform_adapter.shutil,'which',lambda name: '/fixture' if name==writer else None)
+    assert not platform_adapter.clipboard_available()
+    monkeypatch.setattr(platform_adapter.shutil,'which',lambda name: '/fixture' if name==reader else None)
+    assert platform_adapter.clipboard_available()
+
+
 
 
 def test_linux_keychain_lookup_is_not_attempted(monkeypatch):
@@ -135,6 +145,34 @@ def _prepare_dialog_core(monkeypatch, tmp_path, source):
     return cfg
 
 
+def test_finder_upload_expands_folders_and_uses_automatic_routing(monkeypatch, tmp_path):
+    folder = tmp_path / "selected folder"
+    folder.mkdir()
+    source = folder / "image.jpg"
+    source.write_bytes(b"image")
+    cfg = _prepare_dialog_core(monkeypatch, tmp_path, source)
+    calls = []
+    monkeypatch.setattr(platform_adapter.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(gupload, "run_plan", lambda plan, config, **kw: calls.append((plan, config, kw)) or plan)
+    monkeypatch.setattr(platform_adapter, "_dialog_choice", lambda *a: pytest.fail("unexpected prompt"))
+    assert platform_adapter.finder_upload(["--", str(folder)]) == 0
+    plan, config, options = calls[0]
+    assert config == cfg
+    assert options == {"expect_repo": "owner/repo"}
+    assert [item["source"] for item in plan["items"]] == [str(source)]
+    assert plan["items"][0]["remote_path"].startswith("uploads/")
+
+
+def test_finder_upload_invalid_selection_does_not_execute(monkeypatch, tmp_path):
+    source = tmp_path / "missing"
+    _prepare_dialog_core(monkeypatch, tmp_path, source)
+    monkeypatch.setattr(gupload, "run_plan", lambda *a, **kw: pytest.fail("invalid selection executed"))
+    failures = []
+    monkeypatch.setattr(platform_adapter, "_show_failure", lambda *a: failures.append(a))
+    assert platform_adapter.finder_upload([str(source)]) == 1
+    assert failures
+
+
 def test_dialog_cancel_after_real_offline_plan_never_executes(monkeypatch, tmp_path):
     source = tmp_path / "--execute"
     source.write_bytes(b"offline plan input")
@@ -152,26 +190,20 @@ def test_dialog_cancel_after_real_offline_plan_never_executes(monkeypatch, tmp_p
     )
     choices_iter = choices
     monkeypatch.setattr(gupload, "get_token", lambda cfg: pytest.fail("offline plan must not look up credentials"))
-    original_main = gupload.main
     calls = []
-
-    def recording_main(argv):
-        calls.append(argv)
-        return original_main(argv)
-
-    monkeypatch.setattr(gupload, "main", recording_main)
+    original_save = gupload.save_plan
+    def recording_save(plan, filename):
+        calls.append(Path(filename))
+        return original_save(plan, filename)
+    monkeypatch.setattr(gupload, "save_plan", recording_save)
+    monkeypatch.setattr(gupload, "main", lambda *args: pytest.fail("dialog called CLI"))
     assert platform_adapter.dialog_main([str(source)]) == 0
     assert len(calls) == 1
-    assert "--execute" not in calls[0]
-    separator = calls[0].index("--")
-    assert separator > 0
-    assert calls[0][separator + 1:] == [str(source)]
     review = next(entry for entry in reviewed if entry[0] == "Review gupload offline plan")
     assert review[0] == "Review gupload offline plan"
     assert "Destination: owner/repo@main" in review[1]
     assert "--execute →" in review[1]
-    saved_plan = Path(calls[0][calls[0].index("--save-plan") + 1])
-    assert not saved_plan.exists()
+    assert not calls[0].exists()
 
 
 def test_dialog_saved_plan_source_guard_blocks_publish(monkeypatch, tmp_path):
@@ -183,14 +215,13 @@ def test_dialog_saved_plan_source_guard_blocks_publish(monkeypatch, tmp_path):
         "Continue to publish confirmation",
     ])
     shown = []
-    original_main = gupload.main
+    original_apply = gupload.apply_saved_plan
     calls = []
-
-    def recording_main(argv):
-        calls.append(argv)
-        return original_main(argv)
-
-    monkeypatch.setattr(gupload, "main", recording_main)
+    def recording_apply(filename, cfg, **kwargs):
+        calls.append((Path(filename), kwargs))
+        return original_apply(filename, cfg, **kwargs)
+    monkeypatch.setattr(gupload, "apply_saved_plan", recording_apply)
+    monkeypatch.setattr(gupload, "main", lambda *args: pytest.fail("dialog called CLI"))
     monkeypatch.setattr(platform_adapter, "_show_message", lambda title, text: shown.append((title, text)) or "Continue")
     def choose(*args):
         choice = next(choices, None)
@@ -202,13 +233,20 @@ def test_dialog_saved_plan_source_guard_blocks_publish(monkeypatch, tmp_path):
     monkeypatch.setattr(platform_adapter, "_dialog_choice", choose)
     monkeypatch.setattr(gupload, "get_token", lambda cfg: pytest.fail("source mismatch must fail before credentials"))
     assert platform_adapter.dialog_main([str(source)]) == 2
-    apply_call = next(argv for argv in calls if "--apply-plan" in argv)
-    assert apply_call[apply_call.index("--expect-repo") + 1] == "owner/repo"
-    saved_plan = Path(apply_call[apply_call.index("--apply-plan") + 1])
+    saved_plan, options = calls[0]
+    assert options["expect_repo"] == "owner/repo"
     assert not saved_plan.exists()
-def test_plan_output_must_be_one_complete_json_object():
-    assert platform_adapter._decode_output('{"items": [], "errors": []}') == {
-        "items": [], "errors": [],
-    }
-    with pytest.raises(ValueError, match="complete JSON plan"):
-        platform_adapter._decode_output('{"items": []}\nnoise')
+
+
+def test_dialog_preview_shows_the_plan_and_never_publishes(monkeypatch, tmp_path):
+    source = tmp_path / "cover.jpg"
+    source.write_bytes(b"preview input")
+    _prepare_dialog_core(monkeypatch, tmp_path, source)
+    shown = []
+    monkeypatch.setattr(platform_adapter, "_show_message", lambda title, text: shown.append((title, text)) or "Continue")
+    monkeypatch.setattr(platform_adapter, "_dialog_choice", lambda *args: pytest.fail("preview must not ask questions"))
+    monkeypatch.setattr(gupload, "get_token", lambda cfg: pytest.fail("preview must not look up credentials"))
+    assert platform_adapter.dialog_main(["--plan", "--", str(source)]) == 0
+    assert shown[0][0] == "Gupload preview"
+    assert "Destination: owner/repo@main" in shown[0][1]
+    assert "Choose Continue" not in shown[0][1]

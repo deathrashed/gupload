@@ -20,6 +20,9 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import gupload
+import gupload_browse
+import gupload_workspace
+from gupload_assets import discover_artwork
 import gupload_state
 import gupload_platform
 import gupload_ui as ui
@@ -60,7 +63,7 @@ _BLURBS = {
     "Favorites": "paths you upload again and again",
     "Queue": "collect inputs now, upload them together later",
     "Templates": "saved destination, preset and naming you can reuse",
-    "Logs, stats & help": "what happened, how much, and how the menu works",
+    "Help": "what happened, how much, and how the menu works",
 }
 _CURSOR: dict[str, int] = {}
 
@@ -99,13 +102,16 @@ def _end_form() -> None:
 
 def _draw_head(form: dict[str, Any]) -> int:
     ui.clear()
-    head = ui.header(form["section"], tab=_tab(), glyph=form["glyph"])
+    head = ui.header(form["section"], glyph=form["glyph"])
     for line in head:
         print(line)
-    if form["blurb"]:
-        print(ui.center(ui.hint(form["blurb"])))
-    print()
-    return len(head) + (2 if form["blurb"] else 1)
+    show_blurb = bool(form["blurb"]) and ui._layout()[1] >= 18
+    if show_blurb:
+        print(ui.center(ui.hint(ui._clip(form["blurb"], ui._layout()[0]))))
+    spacer = ui._layout()[1] >= 18
+    if spacer:
+        print()
+    return len(head) + int(show_blurb) + int(spacer)
 
 
 def _pending() -> list[str]:
@@ -125,6 +131,11 @@ def _pending() -> list[str]:
     return out
 
 
+def _content_heading(glyph: str, title: str) -> str:
+    """Keep a section title in scrolling mode; fullscreen already has its dynamic header."""
+    return "" if ui.FULLSCREEN else ui.heading(glyph, title)
+
+
 def _draw_form(form: dict[str, Any], *, question: list[str] | None = None, top: int | None = None,
                keys: list[tuple[str, str]] | None = None) -> tuple[int, int]:
     """Redraw an action page: header, then one frame holding the page's lines (from *top*, or the
@@ -134,7 +145,18 @@ def _draw_form(form: dict[str, Any], *, question: list[str] | None = None, top: 
     used = _draw_head(form)
     lines = form["lines"]
     asking = question is not None
-    room = max(3, rows - used - 2 - (len(question) + 2 if asking else 0) - 3)
+    footer = ui.footer(keys) if keys else ""
+    footer_rows = len(footer.splitlines()) + 1 if footer else 0
+    # Reserve the border, actual shortcut rows and a spare terminal row so printing
+    # does not scroll the header or the active input off the pane.
+    attached_layout = rows >= 28
+    top_rows = 1
+    question_rows = len(question) + 1 if asking else 0
+    available = max(0, rows - used - top_rows - 1 - footer_rows - 1)
+    room = max(0, available - question_rows - (1 if asking and lines else 0))
+    attached_status = attached_layout and len(lines) > room
+    if attached_status:
+        room = max(0, room - 2)
     last = max(0, len(lines) - room)
     top = last if top is None else max(0, min(top, last))
     shown = lines[top:top + room]
@@ -143,15 +165,19 @@ def _draw_form(form: dict[str, Any], *, question: list[str] | None = None, top: 
         body += ([""] if shown else []) + question + [""]
     above, below = top, len(lines) - top - len(shown)
     marks = ([f"↑ {above} more"] if above else []) + ([f"↓ {below} more"] if below else [])
-    title = ui.heading(form["glyph"], form["section"])
-    framed = ui.frame(title, body or [ui.hint("Working…")], subtitle=ui.hint("  ".join(marks)), width=width)
+    if attached_layout:
+        framed = ui.attached_frame(body or [ui.hint("Working…")],
+                                   bottom=[ui.hint("  ".join(marks))] if attached_status else [], width=width)
+    else:
+        framed = ui.frame("", body or [ui.hint("Working…")], subtitle=ui.hint("  ".join(marks)), width=width)
     print(framed)
-    if keys:
+    if footer:
         print()
-        print(ui.footer(keys))
-    if asking:  # back up onto the input row, the frame's last content line
+        print(footer)
+    if asking:
         sys.stdout.flush()
-        ui._raw("\x1b[%dA\r" % (4 if keys else 2))
+        # Address the field itself; footer wrapping must never change its position.
+        ui._raw(f"\x1b[{used + len(body) + top_rows};1H")
     sys.stdout.flush()
     ui.answered()
     return top, room
@@ -165,13 +191,13 @@ def _form_ask(prompt: str, default: str) -> str:
         page("Gupload", "upload", "")
     form = _FORM
     form["lines"].extend(_pending())
-    width = ui._layout()[0]
+    width, height = ui._layout()
     head = getattr(prompt, "head", "") or ui.strip(prompt).strip()
     extra = getattr(prompt, "extra", "")
     one_line = head + (" " + extra if extra else "")
     question = [one_line] if ui.visible_width(one_line) <= width - 4 else [head] + ([extra] if extra else [])
     placeholder = getattr(prompt, "default", "") or ""
-    placeholder = f"Enter for {placeholder}" if placeholder else "type here"
+    placeholder = getattr(prompt, "placeholder", "") or (f"Enter for {placeholder}" if placeholder else "type here")
     keys = [("enter", "confirm"), ("esc", "back"), ("←→", "edit"), ("ctrl-u", "clear")]
     view = {"top": None, "room": 0}
     view["top"], view["room"] = _draw_form(form, question=question, keys=keys)
@@ -180,6 +206,11 @@ def _form_ask(prompt: str, default: str) -> str:
         view["top"], view["room"] = _draw_form(form, question=question, keys=keys)
 
     def render(text: str, cursor: int) -> None:
+        nonlocal width, height
+        current_width, current_height = ui._layout()
+        if (current_width, current_height) != (width, height):
+            width, height = current_width, current_height
+            view["top"], view["room"] = _draw_form(form, question=question, top=view["top"], keys=keys)
         row, column = ui.input_row(text, cursor, placeholder=placeholder, width=width)
         ui._raw("\r" + ui.margin() + row + "\r\x1b[%dC" % (len(ui.margin()) + column))
 
@@ -204,6 +235,10 @@ def _form_ask(prompt: str, default: str) -> str:
 def _form_view(lines: list[str]) -> None:
     """Show output that is too long for a notice in the action frame and wait for a key;
     ↑↓/PgUp/PgDn scroll when it does not fit."""
+    global _INPUT_CLOSED
+    if not ui.FULLSCREEN:
+        print("\n".join(lines))
+        return
     form = _FORM or {"section": "Gupload", "glyph": "upload", "blurb": "", "lines": []}
     start = len(form["lines"])
     form["lines"].extend(lines)
@@ -219,15 +254,51 @@ def _form_view(lines: list[str]) -> None:
             pressed = ui.read_key()
             step = {"up": -1, "k": -1, "down": 1, "j": 1, "pgup": -room, "pgdn": room, "home": -len(form["lines"]),
                     "end": len(form["lines"])}.get(pressed)
-            if step is None or len(form["lines"]) <= room:
+            if pressed == "resize":
+                top, room = _draw_form(form, top=top, keys=keys)
+            elif step is None or len(form["lines"]) <= room:
                 return
-            top, room = _draw_form(form, top=top + step, keys=keys)
+            else:
+                top, room = _draw_form(form, top=top + step, keys=keys)
+    except (EOFError, KeyboardInterrupt):
+        _INPUT_CLOSED = True
+        raise ui.Cancelled from None
     finally:
         ui._raw("\x1b[?25h")
 
 
+def _fuzzy_score(query: str, *fields: str) -> float | None:
+    """Score a query as a substring or ordered character match across searchable fields."""
+    needle = query.casefold().strip()
+    if not needle:
+        return 0.0
+    best = None
+    for field in fields:
+        text = field.casefold()
+        start = text.find(needle)
+        if start >= 0:
+            score = 1000 - start * 2 - (len(text) - len(needle)) * 0.01
+            best = score if best is None else max(best, score)
+            continue
+        positions = []
+        cursor = 0
+        for character in needle:
+            found = text.find(character, cursor)
+            if found < 0:
+                break
+            positions.append(found)
+            cursor = found + 1
+        if len(positions) != len(needle):
+            continue
+        gaps = positions[-1] - positions[0] + 1 - len(positions)
+        boundaries = sum(position == 0 or text[position - 1] in " _-/" for position in positions)
+        score = 500 - gaps * 4 - positions[0] + boundaries * 8
+        best = score if best is None else max(best, score)
+    return best
+
+
 def _screen_choose(title: str, options: dict[str, str], glyph: str, hints: dict[str, str] | None,
-                   icons: dict[str, str] | None, subtitle: str) -> str:
+                   icons: dict[str, str] | None, subtitle: str, layout: str = "list") -> str:
     """Arrow-key menu on its own page. Short notices from the last action carry over; longer
     output is shown in the action's frame first so the redraw never wipes something unread."""
     global _INPUT_CLOSED
@@ -237,23 +308,91 @@ def _screen_choose(title: str, options: dict[str, str], glyph: str, hints: dict[
         if len(notices) > 2:
             _form_view(pending)
             notices = []
-    except (EOFError, KeyboardInterrupt):
+    except (EOFError, KeyboardInterrupt, ui.Cancelled):
         _INPUT_CLOSED = True
         return "q"
     finally:
         _end_form()
-    keys = [k for k in options if k != "q"]
-    cursor = min(_CURSOR.get(title, 0), len(keys) - 1)
-    numbered = [k for k in keys if k.isdigit()]
-    jump = f"{numbered[0]}-{numbered[-1]}" if len(numbered) > 1 else "/".join(keys)
+    all_keys = [k for k in options if k != "q"]
+    cursor = min(_CURSOR.get(title, 0), max(0, len(all_keys) - 1))
+    query, filtering = "", False
     back = options.get("q", "back").lower()
     while True:
-        _draw_head({"section": title, "glyph": glyph, "blurb": _BLURBS.get(title, "")})
-        print(ui.frame("", ui.menu_rows(options, cursor, icons=icons, hints=hints), subtitle=subtitle))
-        for line in notices:
-            print("  " + line.strip())
-        print()
-        print(ui.footer([("↑↓", "navigate"), ("enter", "select"), (jump, "jump"), ("q", back)]))
+        ranked = []
+        for index, k in enumerate(all_keys):
+            score = _fuzzy_score(query, k, options[k], (icons or {}).get(k, ""), (hints or {}).get(k, ""))
+            if score is not None:
+                ranked.append((-score, index, k))
+        keys = [item[2] for item in sorted(ranked)] if query else list(all_keys)
+        cursor = min(cursor, max(0, len(keys) - 1))
+        used = _draw_head({"section": title, "glyph": glyph, "blurb": _BLURBS.get(title, "")})
+        actions = ([("type", "filter"), ("enter", "done"), ("ctrl-u", "clear"), ("esc", "cancel")]
+                   if filtering else [("↑↓" if layout == "list" else "↑↓←→", "navigate"), ("enter", "select"), ("/", "filter"),
+                                      ("?", "help"), ("q", back)])
+        footer = ui.footer(actions)
+        screen_width, screen_rows = ui._layout()
+        work_width = min(screen_width, 103)
+        compact = screen_rows <= 18
+        filter_visible = filtering or bool(query)
+        filter_body = []
+        if filter_visible:
+            filter_text = ui.value(query or "type to find an action") + (ui.key(" ▏") if filtering else "")
+            filter_body = [filter_text]
+            if query and not filtering:
+                filter_body.append(ui.hint("esc clears"))
+        detail = (hints or {}).get(keys[cursor], "") if keys else "Edit the filter or press Esc to clear it."
+        detail = detail or "Enter opens this action."
+        if compact:
+            hint_width = min(work_width - 4, max(24, work_width - 16)) - 6
+            detail = ui._clip(detail, max(1, hint_width))
+        context_notices = list(notices)
+        top_right = subtitle if subtitle and not filter_visible and not compact else ""
+        empty_panel = ui.frame("", [], width=work_width).splitlines()
+        context_rows = len(ui.attached_information(empty_panel, detail, notices=context_notices,
+                                                   top_right=top_right, width=work_width).splitlines()) - 2
+        # Include attached badge rows in the real viewport budget, especially in split panes.
+        pane_budget = screen_rows - used - len(footer.splitlines()) - context_rows - 1
+        border_rows = 2
+        filter_extra = len(filter_body) + (1 if filter_body and not compact else 0)
+        filter_extra += 2 if filter_visible and not compact else 0
+        capacity = max(1, pane_budget - border_rows - filter_extra)
+        show_range = len(keys) > capacity and capacity > 1
+        room = max(1, capacity - int(show_range))
+        start = max(0, cursor - room + 1)
+        visible = keys[start:start + room]
+        window = {k: options[k] for k in visible}
+        range_note = f"{start + 1}–{start + len(visible)} of {len(keys)}" if show_range else ""
+        columns = 1
+        card_width = work_width - 4
+        cards, card_columns = ui.menu_cards({k: options[k] for k in keys}, cursor, icons=icons, width=card_width)
+        card_lines = cards
+        if not filter_visible and layout != "list" and len(keys) <= 9 and cards and len(card_lines) + 2 <= pane_budget:
+            panel = ui.frame(ui.value(ui.strip(subtitle)) if compact and subtitle else "", card_lines, width=work_width)
+            panel = ui.attached_information(panel.splitlines(), detail,
+                                            notices=context_notices, top_right=top_right, width=work_width)
+            print("\n".join(ui.center(line, ui._layout()[0]) for line in panel.splitlines()))
+            columns = card_columns
+        else:
+            lines = ui.menu_rows(window, cursor - start, icons=icons)
+            if not lines:
+                lines = [ui.hint("No matching actions. Esc clears the filter.")]
+            status = range_note
+            body = filter_body + ([''] if filter_body and not compact else []) + lines + ([ui.hint(status)] if status else [])
+            if filter_visible and not compact:
+                top_badges = [ui.key("FILTER")]
+                if subtitle:
+                    top_badges.append(ui.value(ui.strip(subtitle)))
+                panel = ui.attached_frame(body, top=top_badges,
+                                          border=ui.MAGENTA if filtering else ui.WHITE, width=work_width)
+            else:
+                panel_title = (ui.key("FILTER") + (" · " if subtitle else "") if filter_visible else "")
+                if subtitle and compact:
+                    panel_title += ui.value(ui.strip(subtitle))
+                panel = ui.frame(panel_title, body, border=ui.MAGENTA if filtering else ui.WHITE, width=work_width)
+            panel = ui.attached_information(panel.splitlines(), detail,
+                                            notices=context_notices, top_right=top_right, width=work_width)
+            print("\n".join(ui.center(line, ui._layout()[0]) for line in panel.splitlines()))
+        print(footer)
         sys.stdout.flush()
         ui.answered()
         ui._raw("\x1b[?25l")
@@ -264,22 +403,67 @@ def _screen_choose(title: str, options: dict[str, str], glyph: str, hints: dict[
             return "q"
         finally:
             ui._raw("\x1b[?25h")
-        if pressed in ("up", "k", "shift-tab"):
-            cursor = (cursor - 1) % len(keys)
-        elif pressed in ("down", "j", "\t"):
-            cursor = (cursor + 1) % len(keys)
+        if filtering:
+            if pressed == "enter":
+                filtering = False
+            elif pressed == "esc":
+                query, filtering = "", False
+            elif pressed == "backspace":
+                query = query[:-1]
+            elif pressed == "ctrl-u":
+                query = ""
+            elif len(pressed) == 1 and pressed.isprintable():
+                query += pressed
+            cursor = 0
+        elif pressed == "/":
+            filtering = True
+        elif pressed == "?":
+            try:
+                _menu_help(title, options, hints)
+            except (EOFError, KeyboardInterrupt):
+                _INPUT_CLOSED = True
+                return "q"
+        elif pressed == "esc" and query:
+            query, cursor = "", 0
+        elif pressed in ("up", "k", "shift-tab") and keys:
+            cursor = (cursor - (columns if pressed in ("up", "k") else 1)) % len(keys)
+        elif pressed in ("down", "j", "\t") and keys:
+            cursor = (cursor + (columns if pressed in ("down", "j") else 1)) % len(keys)
+        elif columns > 1 and pressed in ("left", "right") and keys:
+            cursor = (cursor + (1 if pressed == "right" else -1)) % len(keys)
         elif pressed in ("home", "pgup"):
             cursor = 0
         elif pressed in ("end", "pgdn"):
-            cursor = len(keys) - 1
-        elif pressed in ("enter", "right") or pressed.lower() in keys:
+            cursor = max(0, len(keys) - 1)
+        elif keys and (pressed in ("enter", "right") or pressed.lower() in keys):
             choice = keys[cursor] if pressed in ("enter", "right") else pressed.lower()
-            _CURSOR[title] = keys.index(choice)
+            _CURSOR[title] = all_keys.index(choice)
             page(options[choice], (icons or {}).get(choice, glyph))
             return choice
         elif pressed in ("esc", "backspace", "left") or pressed.lower() in _BACK_WORDS:
             return "q"
         notices = []
+
+
+def _menu_help(title, options, hints):
+    """Contextual help returns to the same menu and highlighted action."""
+    lines = [ui.heading("help", title), "", "Arrows / j k   Navigate     Enter   Select",
+             "/   Filter names and descriptions     ?   Help", "Esc / q   Back     Ctrl-C   Quit", "",
+             ui.hint("Planning is offline."), ui.hint("Uploads require review and confirmation."), ""]
+    for key, label in options.items():
+        if key != "q":
+            lines.extend(ui.wrap_styled(ui.key(key) + "  " + ui.value(label) + "  " +
+                                       ui.hint((hints or {}).get(key, "")), ui._layout()[0] - 4))
+    lines = [row for line in lines for row in ui.wrap_styled(line, ui._layout()[0] - 4)]
+    form = {"section": "Help", "glyph": "help", "blurb": "", "lines": lines}
+    top, room = _draw_form(form, top=0, keys=[("↑↓", "scroll"), ("? / esc", "close")])
+    while True:
+        pressed = ui.read_key()
+        if pressed in ("?", "esc", "enter", "q", "left", "backspace"):
+            return
+        step = {"up": -1, "k": -1, "down": 1, "j": 1, "pgup": -room, "pgdn": room,
+                "home": -len(lines), "end": len(lines)}.get(pressed, 0)
+        top, room = _draw_form(form, top=top + step, keys=[("↑↓", "scroll"), ("? / esc", "close")])
 
 
 def _cancellable(menu: Any) -> Any:
@@ -298,12 +482,12 @@ def _cancellable(menu: Any) -> Any:
 
 def choose(prompt: str, options: dict[str, str], *, title: str | None = None, glyph: str = "arrow",
            hints: dict[str, str] | None = None, icons: dict[str, str] | None = None,
-           subtitle: str = "") -> str:
+           subtitle: str = "", layout: str = "auto") -> str:
     """Draw a framed menu and keep asking until a listed key (or a back word) is typed."""
     if _INPUT_CLOSED:
         return "q"
     if ui.FULLSCREEN:
-        return _screen_choose(title or prompt.rstrip(": "), options, glyph, hints, icons, subtitle)
+        return _screen_choose(title or prompt.rstrip(": "), options, glyph, hints, icons, subtitle, layout)
     print(ui.menu(title or prompt.rstrip(": "), options, glyph=glyph, hints=hints,
                   icons=icons, subtitle=subtitle))
     keys = [k for k in options if k != "q"]
@@ -327,15 +511,18 @@ def confirm_exact(prompt: str, plan: dict[str, Any] | None = None) -> bool:
     print(ui.info(prompt))
     while True:
         answer = ask(ui.prompt("Type EXECUTE to upload", options=["json"] if plan else [],
-                               note="Enter cancels")).strip()
+                               note="Enter cancels", placeholder="EXECUTE (Enter cancels)")).strip()
         if answer == "EXECUTE":
             return True
         if plan is not None and answer.lower() in ("j", "json"):
             print(json.dumps(plan, ensure_ascii=False, indent=2))
             continue
+        if not answer:
+            return False
         if answer.upper() == "EXECUTE":
             print(ui.warn("EXECUTE must be typed in capitals; nothing was uploaded."))
-        return False
+        else:
+            print(ui.warn("Type exact EXECUTE to upload, or press Enter to cancel. Nothing was uploaded."))
 
 
 def _human_size(size: Any) -> str:
@@ -441,46 +628,14 @@ def expand_sources(values: list[str]) -> list[str]:
     return expanded
 
 
-def _run_core(argv: list[str]) -> tuple[int, str, str]:
-    """Run the shared engine and keep machine-readable stdout separate from diagnostics."""
-    from contextlib import redirect_stdout, redirect_stderr
-    from io import StringIO
-
-    out, err = StringIO(), StringIO()
-    try:
-        with redirect_stdout(out), redirect_stderr(err):
-            result = gupload.main(argv)
-        code = int(result or 0)
-    except SystemExit as exc:
-        code = int(exc.code or 0)
-    return code, out.getvalue(), err.getvalue()
-
-
 _LAST_RESULT: dict[str, Any] = {}
 _LAST_PLAN: dict[str, Any] = {}
-
-
-def _parse_result(text: str) -> dict[str, Any]:
-    try:
-        value = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise ValueError("Gupload returned invalid JSON.") from exc
-    if not isinstance(value, dict):
-        raise ValueError("Gupload returned JSON that was not an object.")
-    return value
-
-
-def _print_engine_output(stdout: str, stderr: str) -> None:
-    if stdout:
-        print(stdout, end="" if stdout.endswith("\n") else "\n")
-    if stderr:
-        print(stderr, end="" if stderr.endswith("\n") else "\n", file=sys.stderr)
 
 
 def _plan_and_execute(inputs: list[str], *, names: list[str] | None = None,
                       path: str | None = None, preset: str | None = None,
                       collision: str | None = None, formats: list[str] | None = None,
-                      retry_failed: bool = False) -> int:
+                      retry_failed: bool = False, prepared_plan: dict | None = None) -> int:
     global _LAST_PLAN
     inputs = expand_sources(inputs)
     _LAST_RESULT.clear()
@@ -492,76 +647,41 @@ def _plan_and_execute(inputs: list[str], *, names: list[str] | None = None,
         print(ui.error(f"Expected {len(inputs)} custom names; got {len(names)}.")
               + ui.hint(" Give one name per file, comma-separated, or leave blank."))
         return 2
-    fd, plan_path = tempfile.mkstemp(prefix="gupload-menu-plan-", suffix=".json")
-    os.close(fd)
+    plan_directory = tempfile.TemporaryDirectory(prefix="gupload-menu-plan-")
+    plan_path = str(Path(plan_directory.name) / "reviewed-plan.json")
     try:
-        if retry_failed:
-            code, output, diagnostics = _run_core([
-                "--retry-failed", "--json", "--save-plan", plan_path,
-            ])
-        else:
-            cfg = _config()
-            preset_cfg = gupload.get_presets(cfg).get(preset, {}) if preset else {}
-            if preset and not preset_cfg:
-                print(ui.error(f"Unknown preset: {preset}"), file=sys.stderr)
-                return 2
-            if preset:
-                cfg = dict(cfg)
-                cfg["_active_preset"] = {"name": preset, **preset_cfg}
-            effective_collision = collision or preset_cfg.get("collision")
-            effective_formats = formats or preset_cfg.get("formats")
-            try:
-                plan = gupload.build_plan(
-                    inputs, cfg, names=names, path=path,
-                    collision=effective_collision, formats=effective_formats,
-                )
-                plan["plan_sha256"] = gupload._plan_integrity(plan)
-                gupload_state.write_json(plan_path, plan)
-            except (OSError, ValueError) as exc:
-                print(ui.error(f"Unable to create offline plan: {exc}"), file=sys.stderr)
-                return 2
-            code, output, diagnostics = 0, json.dumps(plan, ensure_ascii=False), ""
-        _print_engine_output(stdout="", stderr=diagnostics)
-        if output:
-            try:
-                plan = _parse_result(output)
-            except ValueError as exc:
-                print(str(exc), file=sys.stderr)
-                return code or 1
-            destination = plan.get("destination")
-            if not isinstance(destination, dict) or not destination.get("owner") or not destination.get("repo") \
-                    or not isinstance(plan.get("items"), list):
-                print("Gupload returned an invalid offline plan.", file=sys.stderr)
-                return code or 1
-            _LAST_PLAN = plan
-            _LAST_RESULT.update(plan)
-            show_plan(plan, plan_path)
-        if code:
-            return code
-        if not output:
-            print("Gupload returned no offline plan.", file=sys.stderr)
+        try:
+            plan = prepared_plan if prepared_plan is not None else gupload.prepare_plan(
+                inputs, _config(), names=names, path=path, preset=preset,
+                collision=collision, formats=formats, retry_failed=retry_failed)
+            gupload.save_plan(plan, plan_path)
+        except (OSError, ValueError, TypeError) as exc:
+            print(ui.error(f"Unable to create offline plan: {exc}"), file=sys.stderr)
+            return 2
+        _LAST_PLAN = plan
+        _LAST_RESULT.update(plan)
+        page("Review", "plan", "check the destination and files; exact EXECUTE uploads, Enter cancels")
+        show_plan(plan, plan_path)
+        if gupload.plan_failed(plan):
             return 1
-        if not confirm_exact("Review the plan above. No upload has occurred.", _LAST_PLAN):
+        if not confirm_exact("Review the plan above. No upload has occurred.", plan):
             print(ui.info("Cancelled; plan was not executed."))
             return 0
-        destination = _LAST_PLAN["destination"]
-        expected_repo = f"{destination['owner']}/{destination['repo']}"
-        apply_code, apply_output, apply_diagnostics = _run_core([
-            "--apply-plan", plan_path, "--execute", "--json", f"--expect-repo={expected_repo}",
-        ])
-        _print_engine_output(stdout="", stderr=apply_diagnostics)
+        destination = plan["destination"]
         try:
-            _LAST_RESULT.update(_parse_result(apply_output))
-        except ValueError as exc:
-            print(str(exc), file=sys.stderr)
-            return apply_code or 1
-        show_result(_LAST_RESULT)
-        return apply_code
+            result = gupload.apply_saved_plan(
+                plan_path, _config(), expect_repo=f"{destination['owner']}/{destination['repo']}")
+        except (OSError, ValueError, TypeError) as exc:
+            print(ui.error(str(exc)), file=sys.stderr)
+            return 2
+        _LAST_RESULT.clear()
+        _LAST_RESULT.update(result)
+        page("Result", "upload", "")
+        show_result(result)
+        return int(gupload.plan_failed(result))
+
     finally:
-        try:
-            os.unlink(plan_path)
-        except FileNotFoundError:
-            pass
+        plan_directory.cleanup()
 
 
 def _config() -> dict[str, Any]:
@@ -630,10 +750,9 @@ def _template_menu() -> None:
         if key == "q":
             return
         if key == "v":
-            if not templates:
-                print(ui.empty_state("No saved templates.", "c  Create one", title="Templates"))
-            for name, value in templates.items():
-                print(f"  {ui.key(name)}  {ui.hint(json.dumps(value, ensure_ascii=False, sort_keys=True))}")
+            lines = [f"  {ui.key(name)}  {ui.hint(json.dumps(value, ensure_ascii=False, sort_keys=True))}"
+                     for name, value in templates.items()]
+            _form_view(lines or [ui.info("No saved templates. Use Create to add one.")])
             continue
         if key == "c":
             name = ask(ui.prompt("Template name", example="artist-covers")).strip()
@@ -657,7 +776,7 @@ def _template_menu() -> None:
             if formats: setting["formats"] = [v.strip() for v in formats.split(",") if v.strip()]
             if pattern:
                 try:
-                    gupload._apply_name_pattern(pattern, "example.png", "Images")
+                    gupload.apply_name_pattern(pattern, "example.png", "Images")
                 except ValueError as exc:
                     print(ui.error(f"Invalid filename pattern: {exc}"))
                     continue
@@ -689,8 +808,8 @@ def _template_menu() -> None:
 
 
 def apply_name_pattern(pattern: str, source: str) -> str:
-    source_name = gupload._source_name(source)
-    return gupload._apply_name_pattern(pattern, source_name, gupload.category_for_path(source_name))
+    source_name = gupload.source_basename(source)
+    return gupload.apply_name_pattern(pattern, source_name, gupload.category_for_path(source_name))
 
 
 def apply_template(template: dict[str, Any], values: list[str]) -> int:
@@ -715,13 +834,16 @@ def collect_upload_inputs() -> list[str]:
         value = ask(ui.prompt(f"Input {len(values)+1}", default="done" if values else "")).strip()
         if not value:
             break
-        values.append(expand_input(value))
+        try:
+            values.append(expand_input(value))
+        except ValueError as exc:
+            print(ui.warn(str(exc)))
     return values
 
 
-_UPLOAD_OPTIONS = {"1": "Single file or folder", "2": "Several files", "3": "From a URL",
-                   "4": "Whole folder", "5": "Choose files…", "6": "Finder selection",
-                   "7": "Artist assets / audio", "q": "Back"}
+_UPLOAD_OPTIONS = {"1": "File", "2": "Files", "3": "URL",
+                   "4": "Folder", "5": "Picker", "6": "Finder",
+                   "7": "Artist", "q": "Back"}
 
 
 @_cancellable
@@ -733,11 +855,14 @@ def upload_workflow() -> None:
                      hints={"1": "type or drag a path", "2": "one per line, Enter to finish",
                             "3": "http(s) link, downloaded then uploaded", "4": "every file inside, recursively",
                             "5": "open the system file picker", "6": "whatever is selected in Finder",
-                            "7": "cover.jpg / logo.png / artist.jpg, or audio"},
-                     subtitle=ui.hint("you always review a plan first"))
+                            "7": "shared artwork discovery, or all audio"})
         if key == "q": return
         if key == "1":
-            value = expand_input(ask(ui.prompt("File or folder path", example="~/Pictures/cover.jpg")))
+            try:
+                value = expand_input(ask(ui.prompt("File or folder path", example="~/Pictures/cover.jpg")))
+            except ValueError as exc:
+                print(ui.warn(str(exc)))
+                continue
             if value and not (Path(value).is_file() or Path(value).is_dir()):
                 print(ui.warn("Path is not a readable file or directory.")); continue
             values = [value] if value else []
@@ -778,16 +903,18 @@ def upload_workflow() -> None:
 def artist_asset_workflow() -> None:
     kind = choose("Artist files: ", {"1": "Artwork set", "2": "All audio", "q": "Back"},
                   title="Artist files", glyph="artist", icons={"1": "image", "2": "music"},
-                  hints={"1": "cover.jpg, logo.png and artist.jpg", "2": "every audio file in the folder"})
+                  hints={"1": "album covers; artist-root logo and photo", "2": "every audio file in the folder"})
     if kind == "q": return
-    artist_dir = Path(expand_input(ask(ui.prompt("Artist folder", example="~/Music/Artist"))))
+    source = expand_input(ask(ui.prompt("Artist folder", example="~/Music/Artist")))
+    if not source:
+        print(ui.info("No artist folder selected."))
+        return
+    artist_dir = Path(source)
     if not artist_dir.is_dir():
         print(ui.warn("Artist folder not found."))
         return
     if kind == "1":
-        wanted = {"cover.jpg", "logo.png", "artist.jpg"}
-        files = sorted(str(path) for path in artist_dir.rglob("*")
-                       if path.is_file() and path.name.lower() in wanted)
+        files = discover_artwork(artist_dir)
         label = "artist assets"
     elif kind == "2":
         files = sorted(str(path) for path in artist_dir.rglob("*")
@@ -806,73 +933,237 @@ def artist_asset_workflow() -> None:
 
 
 
-def remote_browse() -> None:
-    """Browse the configured remote tree only after this explicit user action."""
-    folder: str | None = None
+def _folder_workspace_menu(workspace: Path) -> None:
+    """Reopen, review, sync, or explicitly remove one retained working copy."""
+    manifest = gupload_workspace.load_workspace(workspace, allow_incomplete=True)
     while True:
-        page("Remote", "cloud", "read-only view of the repository's uploads/ tree")
-        args = [f"--list-remote={folder}"] if folder else ["--list-remote"]
-        args.append("--json")
-        code, output, diagnostics = _run_core(args)
-        _print_engine_output("", diagnostics)
+        complete = manifest.get('complete', True)
+        choices = {'o': 'Open folder', 'r': 'Review sync' if complete else 'Resume download',
+                   'd': 'Remove local', 'q': 'Back'}
+        choice = choose('Workspace: ', choices,
+                        title='Folder workspace', glyph='folder',
+                        hints={'o': 'open the local files to edit, move, rename, or add items',
+                               'r': ('compare against the checkout and review all remote changes' if complete
+                                     else 'continue downloading the original snapshot'),
+                               'd': 'remove this local copy after confirmation'},
+                        subtitle=ui.hint(manifest['folder']))
+        if choice == 'q':
+            return
         try:
-            listing = _parse_result(output)
-        except ValueError as exc:
-            print(str(exc), file=sys.stderr)
-            if output:
-                print(output, file=sys.stderr)
-            return
-        if code or listing.get("errors"):
-            _print_engine_output(output, "")
-            return
-        items = listing.get("items")
-        if not isinstance(items, list):
-            print("Remote listing did not contain an item list.", file=sys.stderr)
-            return
-        query = ask(ui.prompt("Filter by artist or category", default="show all")).casefold().strip()
-        visible = [item for item in items
-                   if not query or query in str(item.get("path", "")).casefold()
-                   or query in str(item.get("name", "")).casefold()]
-        folders = [item for item in visible if item.get("type") == "dir"]
-        width = len(str(len(visible)))
-        rows = []
-        for index, item in enumerate(visible, 1):
-            is_dir = item.get("type") == "dir"
-            mark = ui.icon("folder" if is_dir else "file")
-            name = str(item.get("name"))
-            rows.append(f"{ui.key(str(index).rjust(width))}  "
-                        + (ui.paint(mark, ui.MAGENTA if is_dir else ui.GRAY) + " " if mark else "")
-                        + (ui.paint(name + "/", ui.WHITE, bold=True) if is_dir else ui.paint(name, ui.WHITE))
-                        + "  " + ui.hint(str(item.get("path"))))
-        print(ui.frame(ui.heading("cloud", f"Remote · {folder or 'uploads'}"),
-                       rows or [ui.hint("Nothing matches this filter.")],
-                       subtitle=ui.hint(f"{len(folders)} folders · {len(visible) - len(folders)} files · read-only")))
-        print(ui.keybar([("number", "open folder"), ("..", "up"), ("s", "new filter"), ("q", "back")]))
-        action = ask(ui.prompt("Open")).strip()
-        if action.lower() == "q":
-            return
-        if action == "..":
-            if folder and folder != "uploads":
-                parent = folder.rsplit("/", 1)[0]
-                folder = parent or None
-            elif folder == "uploads":
-                folder = None
+            if choice == 'o':
+                target = workspace / gupload_workspace.FILES
+                if not gupload_platform.open_target(str(target)):
+                    print(ui.warn('Could not open the folder; local copy: ') + ui.value(str(target)))
+            elif choice == 'd':
+                print(ui.warn('This removes the local working copy and any unsynced edits.'))
+                if ask(ui.prompt('Type DELETE LOCAL to remove this workspace', note='Enter keeps it')) == 'DELETE LOCAL':
+                    gupload_workspace.remove_workspace(workspace)
+                    print(ui.ok('Local workspace removed.'))
+                    return
+            elif choice == 'r':
+                cfg = _config()
+                if not complete:
+                    page('Resume checkout', 'folder', 'continue downloading the selected folder')
+                    print(ui.info('Resuming the original folder snapshot…'))
+                    sys.stdout.flush()
+                    gupload_workspace.resume_checkout(workspace, cfg)
+                    manifest = gupload_workspace.load_workspace(workspace)
+                    print(ui.ok('Folder checkout completed.'))
+                    if not gupload_platform.open_target(str(workspace / gupload_workspace.FILES)):
+                        print(ui.warn('Could not open the local folder; use Open folder in the workspace menu.'))
+                    continue
+                plan = gupload_workspace.prepare_sync(workspace, cfg)
+                if not plan['changes']:
+                    print(ui.info('No local changes to sync.'))
+                    continue
+                page('Review folder', 'folder', 'review additions, updates and deletions before syncing')
+                destination = plan['destination']
+                print(ui.info(f"Destination: {destination['owner']}/{destination['repo']}@{destination['branch']}"))
+                print(ui.info(f"Folder: {plan['folder']} · {len(plan['changes'])} change(s)"))
+                print(ui.hint('Renames appear as an addition and a deletion; empty folders are not stored by Git.'))
+                for warning in plan['warnings']:
+                    print(ui.warn(warning))
+                for change in plan['changes']:
+                    action = change['action'].upper()
+                    color = ui.RED if action == 'DELETE' else ui.GREEN if action == 'ADD' else ui.VIOLET
+                    print(ui.paint(action.ljust(7), color, bold=True) + ' ' + ui.value(change['path']))
+                if not confirm_exact('Review the complete folder changes above. Nothing has been uploaded.', plan):
+                    print(ui.info('Folder sync cancelled; the local copy is retained.'))
+                    continue
+                print(ui.info('Uploading folder changes and updating the branch…'))
+                sys.stdout.flush()
+                commit = gupload_workspace.apply_sync(plan, _config())
+                manifest = gupload_workspace.load_workspace(workspace)
+                print(ui.ok(f'Folder synced in commit {commit[:12]}.'))
+        except KeyboardInterrupt:
+            print(ui.warn('Interrupted; the local workspace is retained. Check the branch before retrying a sync.'))
+        except (OSError, RuntimeError, ValueError, KeyError) as exc:
+            print(ui.error(str(exc)), file=sys.stderr)
+
+
+def _folder_workspaces_menu() -> None:
+    paths = gupload_workspace.workspaces()
+    if not paths:
+        print(ui.info('No folder workspaces. Browse a folder and choose Checkout.'))
+        return
+    options, hints, usable = {}, {}, {}
+    for path in paths:
+        try:
+            manifest = gupload_workspace.load_workspace(path, allow_incomplete=True)
+        except (OSError, ValueError, KeyError):
             continue
-        if action.lower() == "s":
-            continue
-        selected = None
-        if action.isdigit():
-            index = int(action) - 1
-            if 0 <= index < len(visible):
-                selected = visible[index]
-        else:
-            selected = next((item for item in visible
-                             if item.get("type") == "dir"
-                             and action in {item.get("path"), item.get("name")}), None)
-        if selected and selected.get("type") == "dir":
-            folder = str(selected.get("path") or "")
-        elif action:
-            print(ui.warn("Pick a listed folder number, '..', 's', or q."))
+        key = str(len(usable) + 1)
+        usable[key] = path
+        options[key] = manifest['folder'] + '  @ ' + manifest['destination']['branch']
+        if not manifest.get('complete', True):
+            options[key] += '  (incomplete)'
+        hints[key] = str(path / gupload_workspace.FILES)
+    if not usable:
+        print(ui.warn('No readable folder workspaces were found.'))
+        return
+    options['q'] = 'Back'
+    choice = choose('Workspace: ', options, title='Folder workspaces', glyph='folder', hints=hints, layout='list')
+    if choice in usable:
+        _folder_workspace_menu(usable[choice])
+
+
+def remote_browse() -> None:
+    """Navigate repository files; network and desktop actions are always explicit."""
+    folder, parents = None, []
+    while True:
+        try:
+            cfg = _config()
+            listing = gupload.list_remote(cfg, folder)
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(ui.error(str(exc)), file=sys.stderr)
+            choice = choose('Browse: ', {'w': 'Workspaces', 'r': 'Retry', 'q': 'Back'},
+                            title='Browse', glyph='cloud',
+                            hints={'w': 'open a retained local folder workspace',
+                                   'r': 'try loading the remote folder again'})
+            if choice == 'w':
+                _folder_workspaces_menu()
+                continue
+            if choice == 'r':
+                continue
+            return
+        items = listing.get("items", [])
+        entries = {str(index): item for index, item in enumerate(items, 1)}
+        options = {key: str(item.get("name", "file")) + ("/" if item.get("type") == "dir" else "")
+                   for key, item in entries.items()}
+        hints = {key: str(item.get("path", "")) for key, item in entries.items()}
+        icons = {key: "folder" if item.get("type") == "dir" else "file" for key, item in entries.items()}
+        options.update({"g": "GitHub", "p": "Chrome", "r": "Refresh", "c": "Checkout", "w": "Workspaces"})
+        hints.update({"g": "open this folder on GitHub", "p": "open this folder in a Chrome app window",
+                      "r": "reload files from the repository",
+                      "c": "download this folder into a retained editable workspace",
+                      "w": "reopen or review your retained folder workspaces"})
+        if parents:
+            options["u"], hints["u"] = "Up", "return to the parent folder"
+        options["q"] = "Back"
+        selected = choose("Browse: ", options, title="Browse", glyph="cloud", hints=hints, icons=icons,
+                          subtitle=ui.hint(folder or "uploads/"), layout="list")
+        if selected == "q":
+            return
+        if selected == "u" and parents:
+            folder = parents.pop()
+        elif selected == "w":
+            _folder_workspaces_menu()
+        elif selected == "c":
+            prefix = cfg.get('repo_path_prefix', '').strip('/')
+            target = folder or (prefix + '/uploads' if prefix else 'uploads')
+            page('Checkout folder', 'folder', 'download this folder and its subfolders into a local workspace')
+            print(ui.info(f'Downloading {target}; this may take a while for large folders.'))
+            sys.stdout.flush()
+            count = 0
+            def progress(relative):
+                nonlocal count
+                count += 1
+                if count % 25 == 0:
+                    print(ui.hint(f'Downloading file {count}: {relative}'))
+                    sys.stdout.flush()
+            try:
+                workspace = gupload_workspace.checkout_folder(cfg, target, progress=progress)
+                print(ui.ok(f'Checked out {count} file(s). Local copy: ') + ui.value(str(workspace / gupload_workspace.FILES)))
+                if not gupload_platform.open_target(str(workspace / gupload_workspace.FILES)):
+                    print(ui.warn('Could not open the local folder; use Open folder in the workspace menu.'))
+                _folder_workspace_menu(workspace)
+            except KeyboardInterrupt:
+                print(ui.info('Folder checkout interrupted.'))
+            except (OSError, RuntimeError, ValueError, KeyError) as exc:
+                print(ui.error(str(exc)), file=sys.stderr)
+        elif selected in {"g", "p"}:
+            prefix = cfg.get("repo_path_prefix", "").strip("/")
+            target = folder or (prefix + "/uploads" if prefix else "uploads")
+            url = gupload.GitHubRepo(cfg, "").web_url(target, directory=True)
+            if not gupload_platform.open_target(url, app_window=selected == "p"):
+                print(ui.warn("The browser could not be opened. ") + ui.value(url))
+        elif selected in entries:
+            item = entries[selected]
+            if item.get("type") == "dir":
+                parents.append(folder)
+                folder = item["path"]
+            else:
+                _remote_file_menu(cfg, item)
+
+
+def _remote_file_menu(cfg, item):
+    options = {"g": "GitHub", "p": "Chrome", "d": "Download", "v": "View", "e": "Edit", "c": "Copy", "q": "Back"}
+    hints = {"g": "open this file on GitHub", "p": "open GitHub's file viewer in a Chrome app window",
+             "d": "save a copy to a path you choose", "v": "preview text here, or open media in its default viewer",
+             "e": "edit a temporary copy, then review an update to this exact destination",
+             "c": "copy the GitHub URL"}
+    url = gupload.GitHubRepo(cfg, "").web_url(item["path"])
+    while True:
+        action = choose("File: ", options, title="File", glyph="file", hints=hints,
+                        subtitle=ui.hint(item["path"]))
+        if action == "q":
+            return
+        try:
+            if action in {"g", "p"}:
+                if not gupload_platform.open_target(url, app_window=action == "p"):
+                    print(ui.warn("The browser could not be opened. ") + ui.value(url))
+            elif action == "c":
+                if not gupload_platform.clipboard_set(url):
+                    print(ui.value(url))
+            elif action == "d":
+                default = str(Path.home() / "Downloads" / item["path"].rsplit("/", 1)[-1])
+                target = ask(ui.prompt("Save to", default=default)).strip() or default
+                target = Path(expand_input(target))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                gupload.download_remote(cfg, item["path"], target)
+                print(ui.ok("Downloaded: ") + ui.value(str(target)))
+            elif action in {"v", "e"}:
+                local = gupload_browse.checkout(cfg, item)
+                print(ui.info("Working copy retained at: ") + ui.value(str(local)))
+                if action == "v":
+                    preview = gupload_browse.preview_lines(local)
+                    if preview is not None:
+                        _form_view([ui.value(str(local)), "", *[row for line in preview for row in ui.wrap(line)]])
+                    elif local.suffix.lower() in gupload.IMAGE_EXT | gupload.AUDIO_EXT | gupload.VIDEO_EXT | gupload.DOC_EXT:
+                        if not gupload_platform.open_target(str(local)):
+                            print(ui.warn("No viewer opened; open the retained file manually."))
+                    else:
+                        print(ui.info("No preview available. The downloaded copy is retained."))
+                    continue
+                if gupload.source_blob_sha(local) != item.get("sha"):
+                    raise ValueError("Remote file changed since browsing; refresh before editing. Download retained.")
+                original_hash = gupload.source_sha256(local)
+                gupload_browse.open_editor(local)
+                page("Edit", "file", "save the working copy, then review its upload plan")
+                print(ui.info("Working copy retained at: ") + ui.value(str(local)))
+                review = choose("After saving: ", {"r": "Review", "q": "Back"}, title="Edit", glyph="file",
+                                hints={"r": "build a reviewed update plan after saving your changes"})
+                if review != "r":
+                    continue
+                if gupload.source_sha256(local) == original_hash:
+                    print(ui.info("File is unchanged; no update is needed."))
+                    continue
+                plan = gupload_browse.prepare_update(local, cfg, _config(), item)
+                _plan_and_execute([str(local)], prepared_plan=plan)
+                # Reload the directory so subsequent edits use the new remote identity.
+                return
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(ui.error(str(exc)), file=sys.stderr)
 
 
 def _history() -> list[dict[str, Any]]:
@@ -891,9 +1182,9 @@ def history_menu() -> None:
     while True:
         records = _history()
         failed_count = sum(1 for r in records if str(r.get("status", "")).lower() in {"failed", "error"} or r.get("error"))
-        key = choose("Select: ", {"v": "View / search", "c": "Copy a URL", "e": "Export JSON or CSV",
-                                  "m": "Markdown gallery", "h": "HTML gallery", "r": "Retry failed",
-                                  "p": "Repeat last upload", "q": "Back"},
+        key = choose("Select: ", {"v": "Search", "c": "Copy", "e": "Export",
+                                  "m": "Markdown", "h": "HTML", "r": "Retry",
+                                  "p": "Repeat", "q": "Back"},
                      title="History", glyph="history",
                      icons={"v": "search", "c": "copy", "e": "export", "m": "file", "h": "image",
                             "r": "retry", "p": "bolt"},
@@ -909,15 +1200,18 @@ def history_menu() -> None:
         query = ""
         rows = records
         if key == "v":
-            query = ask(ui.prompt("Search", default="show all")).casefold()
-            rows = [r for r in records if query in json.dumps(r, ensure_ascii=False).casefold()]
+            query = ask(ui.prompt("Search", note="Enter to show all")).casefold().strip()
+            rows = [r for r in records if _fuzzy_score(query, json.dumps(r, ensure_ascii=False)) is not None]
+            rows.sort(key=lambda row: -(_fuzzy_score(query, json.dumps(row, ensure_ascii=False)) or 0))
+            output = []
             for i, record in enumerate(rows, 1):
                 status = str(record.get("status", "")).lower()
                 look = ui.error if status in {"failed", "error"} or record.get("error") else ui.ok
-                print(f"  {ui.key(str(i).rjust(3))}  " + look(ui.paint(_record_name(record), ui.WHITE))
-                      + "  " + ui.hint(str(record.get("url") or record.get("error") or "")))
+                output.append(f"  {ui.key(str(i).rjust(3))}  " + look(ui.paint(_record_name(record), ui.WHITE))
+                              + "  " + ui.hint(str(record.get("url") or record.get("error") or "")))
             if not rows:
-                print(ui.info("No records match that search."))
+                output = [ui.info("No records match that search.")]
+            _form_view(output)
         elif key == "c":
             for i, record in enumerate(records, 1):
                 print(f"  {ui.key(str(i).rjust(3))}  {ui.paint(_record_name(record), ui.WHITE)}  {ui.hint(str(record.get('url', '')))}")
@@ -1014,8 +1308,12 @@ def favorites_menu() -> None:
             print(ui.empty_state("No favorites saved.", "a  Add file or URL", title="Favorites"))
             continue
         if key in ("v", "u", "d"):
-            for i, item in enumerate(favorites, 1):
-                print(f"  {ui.key(str(i).rjust(3))}  {ui.paint(_favorite_path(item), ui.WHITE)}")
+            rows = [f"  {ui.key(str(i).rjust(3))}  {ui.paint(_favorite_path(item), ui.WHITE)}"
+                    for i, item in enumerate(favorites, 1)]
+            if key == "v":
+                _form_view(rows or [ui.info("No favorites saved.")])
+            else:
+                print("\n".join(rows))
         if key == "a":
             value = expand_input(ask(ui.prompt("File path or URL")))
             if value:
@@ -1043,7 +1341,9 @@ def queue_results(queue: list[dict[str, Any]], inputs: list[str], result: dict[s
         source = item.get("source")
         if item.get("status", "pending") not in eligible:
             continue
-        if source not in requested and (queue_ids is None or item.get("id") not in queue_ids):
+        if queue_ids is not None and item.get("id") not in queue_ids:
+            continue
+        if queue_ids is None and source not in requested:
             continue
         normalized = expand_input(str(source))
         is_directory = bool(normalized and os.path.isdir(normalized))
@@ -1108,7 +1408,7 @@ def queue_menu() -> None:
         counts = {state: sum(1 for item in queue if item.get("status", "pending") == state)
                   for state in ("pending", "failed", "completed")}
         key = choose("Select: ", {"a": "Add inputs", "v": "View", "r": "Remove one", "p": "Process pending",
-                                  "f": "Retry failed", "c": "Clear queue", "q": "Back"},
+                                  "f": "Retry", "c": "Clear queue", "q": "Back"},
                      title="Queue", glyph="queue",
                      icons={"a": "plus", "v": "eye", "r": "trash", "p": "upload", "f": "retry", "c": "trash"},
                      hints={"a": "collect now, upload later", "v": f"{len(queue)} items",
@@ -1126,10 +1426,15 @@ def queue_menu() -> None:
                 _update_queue(lambda current: current.extend(additions))
                 print(ui.ok(f"Queued {len(additions)} input{'s' if len(additions) != 1 else ''}."))
         if key in ("v", "r"):
+            rows = []
             for i, item in enumerate(queue, 1):
                 status = item.get("status", "pending")
                 look = {"failed": ui.error, "completed": ui.ok}.get(status, lambda t: ui._status("dot", ui.VIOLET, t))
-                print(f"  {ui.key(str(i).rjust(3))}  " + look(ui.paint(str(item.get("source")), ui.WHITE)) + "  " + ui.hint(status))
+                rows.append(f"  {ui.key(str(i).rjust(3))}  " + look(ui.paint(str(item.get("source")), ui.WHITE)) + "  " + ui.hint(status))
+            if key == "v":
+                _form_view(rows or [ui.info("The queue is empty.")])
+            else:
+                print("\n".join(rows))
         if key == "r":
             try: index = int(ask(ui.prompt("Queue number to remove"))) - 1
             except ValueError: continue
@@ -1158,7 +1463,7 @@ def queue_menu() -> None:
 
 def clipboard_monitor() -> None:
     """Opt-in clipboard watcher. Candidates are queued, never auto-uploaded."""
-    print(ui.frame(ui.heading("clipboard", "Clipboard monitor"), [
+    print(ui.frame(_content_heading("clipboard", "Monitor"), [
         ui.paint("Copied file paths and links are added to the queue as you copy them.", ui.WHITE),
         ui.hint("Nothing uploads by itself: process the queue later, review the plan, type EXECUTE."),
         ui.hint("Ctrl-C stops watching."),
@@ -1189,7 +1494,7 @@ def configure() -> None:
     cfg = gupload_state.read_json(path, {})
     shown = _redact(cfg) if isinstance(cfg, dict) else {}
     width = max((len(str(k)) for k in shown), default=0)
-    print(ui.frame(ui.heading("cog", "Configure"),
+    print(ui.frame(_content_heading("cog", "Settings"),
                    [f"{ui.key(str(k).ljust(width))}  {ui.value(json.dumps(v, ensure_ascii=False))}" for k, v in sorted(shown.items())]
                    or [ui.hint("config.json is empty.")], subtitle=ui.hint(str(path))))
     print(ui.info('Values are JSON: strings in quotes ("main"), numbers bare (95), true/false.'))
@@ -1214,7 +1519,7 @@ def configure() -> None:
 def logs_stats_help() -> None:
     while True:
         key = choose("Select: ", {"l": "View log", "s": "Stats", "c": "Config summary", "h": "How the menu works", "q": "Back"},
-                     title="Logs, stats & help", glyph="help",
+                     title="Help", glyph="help",
                      icons={"l": "log", "s": "chart", "c": "cog", "h": "help"},
                      hints={"l": "last 20 KB, secrets redacted", "s": "uploads so far",
                             "c": "current settings, secrets redacted", "h": "plan, review, EXECUTE"})
@@ -1226,7 +1531,7 @@ def logs_stats_help() -> None:
             else: print(ui.info(f"No log file at {log_path}"))
         elif key == "s":
             records = _history(); failed = sum(1 for x in records if x.get("error") or x.get("status") in ("failed", "error"))
-            print(ui.frame(ui.heading("chart", "Stats"), [
+            print(ui.frame(_content_heading("chart", "Stats"), [
                 f"{ui.hint('History  ')}{ui.value(str(len(records)))} records",
                 f"{ui.hint('Uploaded ')}{ui.paint(str(len(records) - failed), ui.GREEN, bold=True)}",
                 f"{ui.hint('Failed   ')}{ui.paint(str(failed), ui.RED if failed else ui.GRAY, bold=True)}",
@@ -1234,7 +1539,7 @@ def logs_stats_help() -> None:
         elif key == "c":
             print(json.dumps(_redact(_config()), ensure_ascii=False, indent=2, sort_keys=True))
         elif key == "h":
-            print(ui.frame(ui.heading("help", "How the menu works"), [
+            print(ui.frame(_content_heading("help", "How the menu works"), [
                 ui.paint("1  Pick what to upload. 2  gupload builds an offline plan: destination, names,", ui.WHITE),
                 ui.paint("   collisions and warnings. 3  Nothing is sent until you type EXECUTE.", ui.WHITE),
                 "",
@@ -1247,30 +1552,19 @@ def logs_stats_help() -> None:
                 f"{ui.key('json')}     {ui.hint('at the EXECUTE prompt, prints the full plan')}",
                 f"{ui.key('Ctrl-C')}   {ui.hint('leave gupload')}",
                 "",
-                ui.hint("Remote browsing is read-only and only runs when you choose it."),
+                ui.hint("Browsing is read-only; edits need a reviewed update and exact EXECUTE."),
                 ui.hint("NO_COLOR or GUPLOAD_PLAIN=1: no colour.  GUPLOAD_ICONS=nerd|unicode|ascii: icon set."),
                 ui.hint("GUPLOAD_FULLSCREEN=0: scroll in the terminal instead of taking over the page."),
             ]))
 
 
-_MAIN_OPTIONS = {"1": "Upload", "2": "Browse remote", "3": "History", "4": "Favorites", "5": "Queue",
-                 "6": "Templates", "7": "Clipboard monitor", "8": "Configure", "9": "Logs, stats & help",
+_MAIN_OPTIONS = {"1": "Upload", "2": "Browse", "3": "History", "4": "Favorites", "5": "Queue",
+                 "6": "Templates", "7": "Monitor", "8": "Settings", "9": "Help",
                  "q": "Quit"}
 
 
-def _destination_line() -> str:
-    try:
-        cfg = _config()
-    except (OSError, ValueError):
-        return ui.warn("config.json could not be read") + ui.hint("  8 Configure fixes it")
-    if not cfg.get("owner") or not cfg.get("repo"):
-        return ui.warn("No destination repository set") + ui.hint("  8 Configure → owner, repo")
-    return (ui.hint("→ ") + ui.value(f"{cfg['owner']}/{cfg['repo']}") + ui.hint(" on ")
-            + ui.value(str(cfg.get("branch", "main"))))
-
-
 def _main_hints() -> dict[str, str]:
-    hints = {"1": "files, folders, URLs, Finder, artist assets", "2": "look around the repository, read-only",
+    hints = {"1": "files, folders, URLs, Finder, artist assets", "2": "browse files, open, download or review edits",
              "3": "search, copy links, export, galleries, retry", "4": "paths you upload often",
              "5": "collect now, upload later", "6": "saved folder + preset + naming",
              "7": "queue whatever you copy (opt-in)", "8": "owner, repo, branch, defaults",
@@ -1305,7 +1599,7 @@ def _main_loop() -> int:
         key = choose("Select: ", _MAIN_OPTIONS, title="Dashboard", glyph="upload",
                      icons={"1": "upload", "2": "cloud", "3": "history", "4": "star", "5": "queue",
                             "6": "template", "7": "clipboard", "8": "cog", "9": "help"},
-                     hints=_main_hints(), subtitle=_destination_line())
+                     hints=_main_hints())
         if key == "q": return 0
         try:
             if key == "1": upload_workflow()
@@ -1320,6 +1614,8 @@ def _main_loop() -> int:
         except ui.Cancelled:
             if not _INPUT_CLOSED:
                 print(ui.info("Cancelled; back to the menu."))
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(ui.error(str(exc)), file=sys.stderr)
 
 
 if __name__ == "__main__":

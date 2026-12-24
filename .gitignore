@@ -57,7 +57,8 @@ ruvector.db
 # Agent plans/specs and instructions (local only)
 /plans/
 /.freebuff/
-/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/ci.yml
 docs/superpowers/
 CLAUDE.md
 uploads/test/
@@ -67,3 +68,9 @@ uploads/test/
 /uploads/icons/licenses/
 /uploads/files/LICENSE
 /uploads/files/licenses/LICENSE
+
+# Ruflo local secrets and runtime data
+.env.*.local
+.claude-flow/data/
+.claude-flow/logs/
+.claude-flow/sessions/

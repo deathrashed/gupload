@@ -1,0 +1,26 @@
+name: Checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest]  # 22.04 still ships Python 3.9
+        python: ['3.9', '3.14']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src
+            .github
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m compileall -q src/scripts src/tests
+      - run: for script in src/bin/gupload src/scripts/*.sh; do bash -n "$script"; done
+      - run: python -m pytest -q src/tests
+      - run: bash src/scripts/test-menu.sh

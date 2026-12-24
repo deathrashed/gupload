@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Upload Artist Assets Script
-# Finds and uploads all cover.jpg, logo.png, and artist.jpg files for an artist
+# Finds artist artwork using the same rules as the terminal menu
 #
 # Usage:
 #   ./upload-artist-assets.sh [--plan|--execute] "/path/to/Artist"
@@ -152,65 +152,20 @@ ARTIST_NAME="$(basename "$ARTIST_PATH")"
 echo -e "${CYAN}${BOLD}Uploading assets for: ${ARTIST_NAME}${NC}\n"
 echo -e "${BLUE}Path: ${ARTIST_PATH}${NC}\n"
 
-# Find all relevant image files
-FILES=()
-COVERS=()
-LOGOS=()
-ARTISTS=()
-COVER_COUNT=0
-LOGO_COUNT=0
-ARTIST_COUNT=0
-
-echo -e "${BLUE}Scanning for assets...${NC}"
-
-# Find cover.jpg files (in album subdirectories)
-while IFS= read -r -d '' file; do
-    COVERS+=("$file")
-    COVER_COUNT=$((COVER_COUNT + 1))
-done < <(find "$ARTIST_PATH" -type f -name "cover.jpg" -print0 2>/dev/null)
-
-# Find logo.png files in the artist directory (portable to BSD and GNU find)
-while IFS= read -r -d '' file; do
-    if [[ "$(dirname "$file")" == "$ARTIST_PATH" ]]; then
-        LOGOS+=("$file")
-        LOGO_COUNT=$((LOGO_COUNT + 1))
-    fi
-done < <(find "$ARTIST_PATH" -type f -name "logo.png" -print0 2>/dev/null)
-
-# Find artist.jpg files in the artist directory
-while IFS= read -r -d '' file; do
-    if [[ "$(dirname "$file")" == "$ARTIST_PATH" ]]; then
-        ARTISTS+=("$file")
-        ARTIST_COUNT=$((ARTIST_COUNT + 1))
-    fi
-done < <(find "$ARTIST_PATH" -type f -name "artist.jpg" -print0 2>/dev/null)
-
-# Combine all files using guarded empty-array expansion for Bash 3.2.
+# Selection rules are shared with the terminal menu.
+ASSET_LIST="$(mktemp "${TMPDIR:-/tmp}/gupload-artwork.XXXXXX")"
+trap 'rm -f "$ASSET_LIST"' EXIT
+python3 "$SCRIPT_DIR/gupload_assets.py" --null -- "$ARTIST_PATH" > "$ASSET_LIST"
 FILES=()
 FILE_COUNT=0
-for f in "${COVERS[@]+"${COVERS[@]}"}" "${LOGOS[@]+"${LOGOS[@]}"}" "${ARTISTS[@]+"${ARTISTS[@]}"}"; do
-    if [[ -n "$f" ]]; then
-        FILES+=("$f")
-        FILE_COUNT=$((FILE_COUNT + 1))
-    fi
-done
+while IFS= read -r -d '' file; do
+    FILES+=("$file")
+    FILE_COUNT=$((FILE_COUNT + 1))
+done < "$ASSET_LIST"
 
-# Display found files
-echo -e "\n${BOLD}Found assets:${NC}"
-echo -e "  ${GREEN}Covers:${NC} ${COVER_COUNT}"
-for cover in "${COVERS[@]+"${COVERS[@]}"}"; do
-    rel_path="${cover#$ARTIST_PATH/}"
-    echo -e "    - ${rel_path}"
-done
-
-echo -e "  ${GREEN}Logos:${NC} ${LOGO_COUNT}"
-for logo in "${LOGOS[@]+"${LOGOS[@]}"}"; do
-    echo -e "    - $(basename "$logo")"
-done
-
-echo -e "  ${GREEN}Artist images:${NC} ${ARTIST_COUNT}"
-for artist in "${ARTISTS[@]+"${ARTISTS[@]}"}"; do
-    echo -e "    - $(basename "$artist")"
+echo -e "\n${BOLD}Found artwork:${NC}"
+for file in "${FILES[@]+"${FILES[@]}"}"; do
+    echo "    - ${file#$ARTIST_PATH/}"
 done
 
 if [[ $FILE_COUNT -eq 0 ]]; then

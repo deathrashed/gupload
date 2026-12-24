@@ -23,6 +23,9 @@ class OfflineRepository:
         self.written_paths = []
         self.asset = None
         self.deleted_assets = []
+        self.release_exists = False
+        self.fail_upload = False
+        self.uploaded_assets = []
 
     def request(self, method, url, token, data=None, headers=None):
         path = urllib.parse.unquote(urllib.parse.urlsplit(url).path)
@@ -45,7 +48,7 @@ class OfflineRepository:
                 ]
                 if matching:
                     return matching
-                raise RuntimeError("GET -> 404")
+                raise gupload.GitHubError("GET", url, 404)
             if method == "PUT":
                 if remote in self.fail_paths:
                     raise RuntimeError("PUT -> 503 temporary offline fixture failure")
@@ -57,6 +60,23 @@ class OfflineRepository:
                 self.written_paths.append(remote)
                 return {"content": {"path": remote, "sha": blob_sha(self.files[remote]),
                                     "download_url": "https://example.invalid/" + urllib.parse.quote(remote)}}
+        if path == "/repos/owner/repo/releases/tags/gupload-uploads" and method == "GET":
+            if not self.release_exists and self.asset is None:
+                raise gupload.GitHubError(method, url, 404)
+            return {"id": 10, "upload_url": "https://example.invalid/upload{?name,label}",
+                    "assets": [copy.deepcopy(self.asset)] if self.asset else []}
+        if path == "/repos/owner/repo/releases" and method == "GET":
+            return []
+        if path == "/repos/owner/repo/releases" and method == "POST":
+            self.release_exists = True
+            return {"id": 10, "upload_url": "https://example.invalid/upload{?name,label}", "assets": []}
+        if path == "/upload" and method == "POST":
+            if self.fail_upload:
+                raise RuntimeError("replacement transport failed")
+            name = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["name"][0]
+            assert isinstance(data, Path)
+            self.uploaded_assets.append({"name": name, "content": data.read_bytes(), "headers": headers})
+            return {"id": 20, "browser_download_url": "https://example.invalid/asset"}
         if path == "/repos/owner/repo/releases/assets/91" and self.asset is not None:
             if method == "PATCH":
                 self.asset["name"] = data["name"]
@@ -195,17 +215,11 @@ def test_release_execution_uses_reviewed_filename_after_clock_changes(repository
     plan = gupload.build_plan([str(source)], cfg, names=["Chosen.zip"])
     reviewed_name = plan["items"][0]["filename"]
     monkeypatch.setattr(gupload.time, "time", lambda: 2000)
-    monkeypatch.setattr(gupload, "_find_release", lambda cfg, token: None)
-    published = []
-
-    def upload(cfg, token, path, category, **kwargs):
-        published.append(kwargs["filename"])
-        return "https://example.invalid/asset", 10, 20
-
-    monkeypatch.setattr(gupload, "upload_release_asset", upload)
     result = gupload.execute_plan(plan, cfg)
     assert result["items"][0]["status"] == "succeeded"
-    assert published == [reviewed_name]
+    assert [asset["name"] for asset in repository.uploaded_assets] == [reviewed_name]
+    assert repository.uploaded_assets[0]["content"] == b"local archive"
+    assert repository.uploaded_assets[0]["headers"] == {"Content-Type": "application/zip"}
     assert gupload.read_history()[-1]["asset_id"] == 20
 
 
@@ -216,14 +230,7 @@ def test_failed_release_replacement_restores_old_asset_without_deletion(reposito
     plan = gupload.build_plan([str(source)], cfg, collision="update")
     name = plan["items"][0]["filename"]
     repository.asset = {"id": 91, "name": name, "digest": "sha256:old"}
-    monkeypatch.setattr(gupload, "_find_release", lambda cfg, token: {
-        "id": 10, "upload_url": "https://example.invalid/upload", "assets": [copy.deepcopy(repository.asset)],
-    })
-
-    def upload(*args, **kwargs):
-        raise RuntimeError("replacement transport failed")
-
-    monkeypatch.setattr(gupload, "upload_release_asset", upload)
+    repository.fail_upload = True
     result = gupload.execute_plan(plan, cfg)
     assert result["items"][0]["status"] == "failed"
     assert repository.asset["name"] == name
@@ -285,3 +292,45 @@ def test_bare_path_under_json_fails_with_json_error(capsys):
     parsed = json.loads(out)
     assert len(parsed["errors"]) > 0
     assert "--path requires an explicit value" in parsed["errors"][0]
+
+
+def test_successful_release_replacement_deletes_only_the_old_asset(repository, cfg, tmp_path):
+    cfg = {**cfg, 'contents_max_mb': 0}
+    source = tmp_path / 'archive.zip'; source.write_bytes(b'new archive')
+    plan = gupload.prepare_plan([str(source)], cfg, collision='update')
+    repository.asset = {'id':91, 'name':plan['items'][0]['filename'], 'digest':'sha256:old'}
+    result = gupload.execute_plan(plan, cfg)
+    assert result['items'][0]['status'] == 'succeeded'
+    assert repository.deleted_assets == [91]
+    assert repository.uploaded_assets[0]['content'] == b'new archive'
+
+
+def test_tui_executes_saved_plan_through_real_engine(repository, cfg, tmp_path, monkeypatch):
+    import gupload_menu as menu
+    import gupload_platform
+    source = tmp_path / 'landscape.png'; source.write_bytes(b'fixture')
+    monkeypatch.setattr(menu, '_config', lambda: cfg)
+    monkeypatch.setattr(menu, 'confirm_exact', lambda *args: True)
+    monkeypatch.setattr(gupload, 'main', lambda *args: pytest.fail('TUI called CLI'))
+    monkeypatch.setattr(gupload_platform, 'clipboard_set', lambda text: True)
+    assert menu._plan_and_execute([str(source)]) == 0
+    assert repository.files['uploads/images/landscape.png'] == b'fixture'
+    assert menu._LAST_RESULT['items'][0]['status'] == 'succeeded'
+
+
+def test_native_dialog_executes_saved_plan_through_real_engine(repository, cfg, tmp_path, monkeypatch):
+    import gupload_platform as platform_adapter
+    source = tmp_path / 'landscape.png'; source.write_bytes(b'fixture')
+    config_dir = gupload.config_path()
+    config_dir.mkdir(parents=True)
+    (config_dir / 'config.json').write_text('{}')
+    choices = iter(['Automatic routing','Automatic','skip-identical',
+                    'Continue to publish confirmation','Publish now'])
+    monkeypatch.setattr(platform_adapter, '_core_module', lambda: gupload)
+    monkeypatch.setattr(gupload, 'load_config', lambda: cfg)
+    monkeypatch.setattr(gupload, 'main', lambda *args: pytest.fail('dialog called CLI'))
+    monkeypatch.setattr(platform_adapter, '_dialog_text', lambda *args: '')
+    monkeypatch.setattr(platform_adapter, '_dialog_choice', lambda *args: next(choices))
+    monkeypatch.setattr(platform_adapter, 'clipboard_set', lambda text: True)
+    assert platform_adapter.dialog_main([str(source)]) == 0
+    assert repository.files['uploads/images/landscape.png'] == b'fixture'

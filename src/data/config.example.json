@@ -22,8 +22,6 @@
 
   "_comment_filenames": "Filename handling",
   "clean_filename": true,
-  "dedup_strategy": "none",
-  "append_short_hash": false,
   "use_audio_metadata": true,
   "use_path_for_generic_names": true,
   "generic_name_spaced_format": true,
@@ -33,8 +31,7 @@
 
   "_comment_upload": "Upload behavior",
   "contents_max_mb": 95,
-  "continue_on_error": true,
-  "verbose": false,
+  "download_max_mb": 512,
   "collision_policy": "skip-identical",
 
   "_comment_safety": "Plans are offline by default. Execution requires --execute and an exact --expect-repo value or an allowed destination.",

@@ -16,18 +16,18 @@
       <key>ActionBundlePath</key><string>/System/Library/Automator/Run Shell Script.action</string>
       <key>ActionName</key><string>Run Shell Script</string>
       <key>ActionParameters</key><dict>
-        <key>COMMAND_STRING</key><string>if [ -n "${GUPLOAD_BIN:-}" ] &amp;&amp; [ -x "$GUPLOAD_BIN" ]; then exec "$GUPLOAD_BIN" --plan "$@"; fi
+        <key>COMMAND_STRING</key><string>if [ -n "${GUPLOAD_BIN:-}" ] &amp;&amp; [ -x "$GUPLOAD_BIN" ]; then exec "$GUPLOAD_BIN" --dialog --plan -- "$@"; fi
 for candidate in "$HOME/.local/bin/gupload" "$HOME/bin/gupload"; do
-  if [ -x "$candidate" ]; then exec "$candidate" --plan "$@"; fi
+  if [ -x "$candidate" ]; then exec "$candidate" --dialog --plan -- "$@"; fi
 done
-if command -v gupload >/dev/null 2&gt;&amp;1; then exec "$(command -v gupload)" --plan "$@"; fi
+if command -v gupload >/dev/null 2&gt;&amp;1; then exec "$(command -v gupload)" --dialog --plan -- "$@"; fi
 picked="$(/usr/bin/osascript -e 'try
 set f to choose file with prompt "Choose the gupload launcher"
 return POSIX path of f
 on error number -128
 return ""
 end try' 2&gt;/dev/null || true)"
-if [ -n "$picked" ] &amp;&amp; [ -x "$picked" ]; then exec "$picked" --plan "$@"; fi
+if [ -n "$picked" ] &amp;&amp; [ -x "$picked" ]; then exec "$picked" --dialog --plan -- "$@"; fi
 echo "Gupload launcher not found; set GUPLOAD_BIN, add it to PATH, or choose its executable." &gt;&amp;2
 exit 127</string>
         <key>CheckedForUserDefaultShell</key><true/>
