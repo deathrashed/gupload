@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#18181a" />
+    <meta
+      name="description"
+      content="Preview files and prepare GitHub upload links in your browser. Get gupload for Linux and macOS."
+    />
+    <title>gupload · Workspace</title>
+    <link rel="icon" href="logo.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="workspace.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><img src="logo.svg" alt="" width="30" height="30" />gupload</div>
+      <nav>
+        <a href="./" aria-current="page" data-icon="layout">Workspace</a>
+        <button id="guide" data-icon="book">Guide</button>
+      </nav>
+      <a
+        class="source"
+        aria-label="GitHub"
+        href="https://github.com/deathrashed/gupload"
+        target="_blank"
+        rel="noopener"
+        data-icon="github"
+        ><span>GitHub</span></a
+      >
+      <button class="primary" id="install" data-icon="download">Get App</button>
+    </header>
+    <main>
+      <aside class="files">
+        <h2 data-icon="files">
+          Files <span id="count"></span
+          ><button
+            class="icon"
+            id="plus"
+            aria-label="Add Files"
+            title="Add Files"
+            data-icon="plus"
+          ></button>
+        </h2>
+        <input id="picker" type="file" hidden multiple />
+        <button id="drop" data-icon="upload">
+          <strong>Drop Files Here</strong><span>or <b>browse files</b></span>
+        </button>
+        <div id="queue"></div>
+        <section class="samples">
+          <h3>Sample Files</h3>
+          <div id="examples"></div>
+        </section>
+        <div class="privacy" data-icon="shield">Local Preview</div>
+      </aside>
+      <section class="preview" aria-label="File Preview">
+        <div class="bar">
+          <span data-icon="image" id="current"></span
+          ><a
+            class="icon"
+            id="save"
+            data-icon="download"
+            aria-label="Download File"
+            title="Download File"
+          ></a>
+          <button
+            class="icon"
+            id="expand"
+            aria-label="Expand Preview"
+            title="Expand Preview"
+            data-icon="expand"
+          ></button>
+        </div>
+        <div class="canvas">
+          <div id="viewport"><div id="content"></div></div>
+          <div class="tools" aria-label="Zoom Controls">
+            <button
+              class="icon"
+              id="minus"
+              aria-label="Zoom Out"
+              title="Zoom Out"
+              data-icon="minus"
+            ></button>
+            <button id="scale" aria-label="Actual Size" title="Actual Size">100%</button>
+            <button
+              class="icon"
+              id="zoom"
+              aria-label="Zoom In"
+              title="Zoom In"
+              data-icon="plus"
+            ></button>
+            <button
+              class="icon"
+              id="fit"
+              aria-label="Fit to View"
+              title="Fit to View"
+              data-icon="fit"
+            ></button>
+          </div>
+        </div>
+      </section>
+      <aside class="inspector">
+        <h2 data-icon="sliders">Inspector</h2>
+        <section class="details">
+          <h3>File Details</h3>
+          <dl>
+            <dt>Type</dt>
+            <dd id="kind"></dd>
+            <dt>Size</dt>
+            <dd id="size"></dd>
+            <dt id="dimensions">Dimensions</dt>
+            <dd id="pixels"></dd>
+          </dl>
+        </section>
+        <section class="destination">
+          <h3>Destination</h3>
+          <label
+            >Repository<span class="field" data-icon="github"
+              ><input
+                id="repo"
+                placeholder="owner/repository"
+                spellcheck="false"
+                autocomplete="off" /></span
+          ></label>
+          <label
+            >Branch<span class="field" data-icon="branch"
+              ><input id="branch" value="main" spellcheck="false" /></span
+          ></label>
+          <label
+            >Folder<span class="field" data-icon="folder"
+              ><input id="folder" placeholder="Repository root" spellcheck="false" /></span
+          ></label>
+        </section>
+        <section class="links">
+          <h3>Link Format</h3>
+          <div class="segments" id="formats">
+            <button aria-pressed="true">Raw</button><button>Markdown</button><button>HTML</button
+            ><button>CDN</button>
+          </div>
+          <output id="result"></output>
+          <button class="primary wide" id="copy" data-icon="copy">Copy Link</button>
+          <button class="secondary wide" id="publish" data-icon="github">Continue on GitHub</button>
+          <p id="note"></p>
+        </section>
+      </aside>
+    </main>
+    <footer>
+      <span class="status">Workspace</span><span id="status"></span
+      ><button id="platform" data-icon="monitor"></button>
+    </footer>
+    <dialog id="modal" aria-labelledby="title">
+      <div class="bar">
+        <h1 id="title"></h1>
+        <button id="close" class="icon" aria-label="Close" data-icon="close"></button>
+      </div>
+      <div id="setup">
+        <div class="segments">
+          <button id="linux" data-icon="linux">Linux</button
+          ><button id="macos" data-icon="apple">macOS</button>
+        </div>
+        <h2 id="integration"></h2>
+        <p id="actions"></p>
+        <a id="download" class="primary wide" data-icon="download"></a>
+        <p>
+          Requires Python 3.9+ and Bash. Run these commands from the download folder. Keep the extracted
+          folder in place.
+        </p>
+        <div class="code">
+          <pre id="commands"></pre>
+          <button
+            class="icon"
+            aria-label="Copy Commands"
+            title="Copy Commands"
+            id="copyCommands"
+            data-icon="copy"
+          ></button>
+        </div>
+        <p>
+          Set owner, repo and branch in <code>~/.config/gupload/config.json</code>. Sign in with
+          <code>gh auth login</code>. Run <code>gupload --menu</code> to start.
+        </p>
+      </div>
+      <div id="help">
+        <h2>Preview Files</h2>
+        <p>
+          Drop files anywhere or use the Files panel. Select a file to inspect it. Use the percentage
+          button for actual size, or the corner icon to fit the canvas.
+        </p>
+        <h2>Plan a Link</h2>
+        <p>
+          Enter a repository you can write to, a branch and a folder. Choose a link format and copy the
+          result. Planned links work after the file is published to that exact path in a public
+          repository.
+        </p>
+        <h2>Publish</h2>
+        <p>
+          Continue on GitHub to choose the file again and commit it. Use the desktop app for batch
+          uploads, custom names and larger files.
+        </p>
+        <a
+          href="https://github.com/deathrashed/gupload#quick-start"
+          target="_blank"
+          rel="noopener"
+          data-icon="book"
+          >Desktop Guide</a
+        >
+      </div>
+      <div id="confirm">
+        <p>Review the destination for this file.</p>
+        <code id="target"></code>
+        <p>
+          On GitHub, select the same file again and review the commit. Use an existing folder, or create
+          it first. Anyone can see files in a public repository.
+        </p>
+        <a id="openGit" class="primary wide" target="_blank" rel="noopener noreferrer" data-icon="github"
+          >Open GitHub Upload</a
+        >
+      </div>
+      <div id="feedback" role="status"></div>
+    </dialog>
+    <div id="toast" role="status"></div>
+  </body>
+</html>
