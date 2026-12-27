@@ -582,7 +582,7 @@ dialog .bar {
 h1 {
   font-size: 16px;
 }
-dialog > div:not(.bar):not(#feedback) {
+#modal > div:not(.bar):not(#feedback) {
   padding: 20px;
 }
 dialog h2 {
@@ -847,5 +847,21 @@ code,
   #guide,
   .source {
     padding: 0 5px;
+  }
+}
+#empty {
+  position: absolute;
+  inset: 30% 15%;
+  border: 1px dashed #ad89dd6b;
+  background: var(--tint);
+  color: var(--purple);
+  white-space: normal;
+}
+@media (max-width: 640px) {
+  nav a[href='./']:not([aria-current]) {
+    display: flex;
+  }
+  body:not(.gallery) #guide {
+    display: none;
   }
 }

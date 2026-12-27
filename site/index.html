@@ -6,147 +6,144 @@
     <meta name="theme-color" content="#18181a" />
     <meta
       name="description"
-      content="Preview files and prepare GitHub upload links in your browser. Get gupload for Linux and macOS."
+      content="Browse gupload images, videos, reels and audio. View, edit and download copies from the GitHub library."
     />
-    <title>gupload · Workspace</title>
+    <title>gupload · Gallery</title>
     <link rel="icon" href="logo.svg" />
     <link rel="stylesheet" href="style.css" />
-    <script defer src="workspace.js"></script>
+    <script defer src="common.js"></script>
+    <script defer src="gallery.js"></script>
+    <script defer src="edit.js"></script>
+    <link rel="stylesheet" href="gallery.css" />
   </head>
-  <body>
+  <body class="gallery">
     <header>
       <div class="brand"><img src="logo.svg" alt="" width="30" height="30" />gupload</div>
       <nav>
-        <a href="./" aria-current="page" data-icon="layout">Workspace</a>
+        <a aria-current="page" href="./" data-icon="grid">Gallery</a>
         <button id="guide" data-icon="book">Guide</button>
       </nav>
       <a
         class="source"
         aria-label="GitHub"
-        href="https://github.com/deathrashed/gupload"
+        href="https://github.com/deathrashed/gupload/tree/main/uploads"
         target="_blank"
         rel="noopener"
         data-icon="github"
         ><span>GitHub</span></a
       >
-      <button class="primary" id="install" data-icon="download">Get App</button>
+      <button id="install" data-icon="monitor">Get App</button
+      ><a id="upload" href="upload.html" class="primary" data-icon="upload">Upload</a>
     </header>
     <main>
-      <aside class="files">
-        <h2 data-icon="files">
-          Files <span id="count"></span
-          ><button
-            class="icon"
-            id="plus"
-            aria-label="Add Files"
-            title="Add Files"
-            data-icon="plus"
-          ></button>
-        </h2>
-        <input id="picker" type="file" hidden multiple />
-        <button id="drop" data-icon="upload">
-          <strong>Drop Files Here</strong><span>or <b>browse files</b></span>
-        </button>
-        <div id="queue"></div>
-        <section class="samples">
-          <h3>Sample Files</h3>
-          <div id="examples"></div>
-        </section>
-        <div class="privacy" data-icon="shield">Local Preview</div>
+      <aside id="sidebar">
+        <div id="library"></div>
+        <div class="sectionTitle">Folders</div>
+        <div id="tree"></div>
       </aside>
-      <section class="preview" aria-label="File Preview">
-        <div class="bar">
-          <span data-icon="image" id="current"></span
-          ><a
-            class="icon"
-            id="save"
-            data-icon="download"
-            aria-label="Download File"
-            title="Download File"
-          ></a>
+      <section id="collection">
+        <div class="toolbar">
+          <button class="icon" id="browse" aria-label="Browse Folders" data-icon="folder"></button>
+          <div id="crumbs"></div>
+          <label class="field search" data-icon="search"
+            ><input
+              type="search"
+              placeholder="Search Files"
+              aria-label="Search Files"
+              id="search"
+              autocomplete="off"
+          /></label>
           <button
             class="icon"
-            id="expand"
-            aria-label="Expand Preview"
-            title="Expand Preview"
-            data-icon="expand"
+            id="refresh"
+            data-icon="refresh"
+            title="Refresh from GitHub"
+            aria-label="Refresh from GitHub"
           ></button>
         </div>
-        <div class="canvas">
-          <div id="viewport"><div id="content"></div></div>
-          <div class="tools" aria-label="Zoom Controls">
-            <button
-              class="icon"
-              id="minus"
-              aria-label="Zoom Out"
-              title="Zoom Out"
-              data-icon="minus"
-            ></button>
-            <button id="scale" aria-label="Actual Size" title="Actual Size">100%</button>
-            <button
-              class="icon"
-              id="zoom"
-              aria-label="Zoom In"
-              title="Zoom In"
-              data-icon="plus"
-            ></button>
-            <button
-              class="icon"
-              id="fit"
-              aria-label="Fit to View"
-              title="Fit to View"
-              data-icon="fit"
-            ></button>
-          </div>
+        <div class="heading">
+          <h1 id="heading">Library</h1>
+          <span id="count"></span>
+          <select id="sort" aria-label="Sort Files">
+            <option value="library">Library Order</option>
+            <option value="name">Name A–Z</option>
+            <option value="large">Largest First</option>
+            <option value="small">Smallest First</option>
+          </select>
+          <button
+            id="grid"
+            class="icon"
+            title="Grid View"
+            aria-label="Grid View"
+            data-icon="grid"
+            aria-pressed="true"
+          ></button>
+          <button
+            id="list"
+            class="icon"
+            title="List View"
+            aria-label="List View"
+            data-icon="list"
+            aria-pressed="false"
+          ></button>
+        </div>
+        <div id="scroll">
+          <div id="folders"></div>
+          <div id="tiles" aria-label="Files">Loading Library…</div>
         </div>
       </section>
-      <aside class="inspector">
-        <h2 data-icon="sliders">Inspector</h2>
-        <section class="details">
-          <h3>File Details</h3>
-          <dl>
-            <dt>Type</dt>
-            <dd id="kind"></dd>
-            <dt>Size</dt>
-            <dd id="size"></dd>
-            <dt id="dimensions">Dimensions</dt>
-            <dd id="pixels"></dd>
-          </dl>
-        </section>
-        <section class="destination">
-          <h3>Destination</h3>
-          <label
-            >Repository<span class="field" data-icon="github"
-              ><input
-                id="repo"
-                placeholder="owner/repository"
-                spellcheck="false"
-                autocomplete="off" /></span
-          ></label>
-          <label
-            >Branch<span class="field" data-icon="branch"
-              ><input id="branch" value="main" spellcheck="false" /></span
-          ></label>
-          <label
-            >Folder<span class="field" data-icon="folder"
-              ><input id="folder" placeholder="Repository root" spellcheck="false" /></span
-          ></label>
-        </section>
-        <section class="links">
-          <h3>Link Format</h3>
-          <div class="segments" id="formats">
-            <button aria-pressed="true">Raw</button><button>Markdown</button><button>HTML</button
-            ><button>CDN</button>
-          </div>
-          <output id="result"></output>
-          <button class="primary wide" id="copy" data-icon="copy">Copy Link</button>
-          <button class="secondary wide" id="publish" data-icon="github">Continue on GitHub</button>
-          <p id="note"></p>
-        </section>
-      </aside>
     </main>
+    <dialog id="viewer" aria-labelledby="filename">
+      <div class="bar">
+        <button
+          id="prev"
+          class="icon"
+          aria-label="Previous File"
+          title="Previous File"
+          data-icon="left"
+        ></button>
+        <button
+          id="next"
+          class="icon"
+          aria-label="Next File"
+          title="Next File"
+          data-icon="right"
+        ></button>
+        <span id="position"></span><strong id="filename"></strong>
+        <button
+          id="dismiss"
+          class="icon"
+          data-icon="close"
+          aria-label="Close Preview"
+          title="Close Preview"
+        ></button>
+      </div>
+      <div class="workbench">
+        <div class="canvas" id="stage"></div>
+        <aside id="panel">
+          <h2 data-icon="sliders">Inspector</h2>
+          <div id="properties"></div>
+          <div class="buttons">
+            <button id="edit" class="secondary" data-icon="edit">Edit</button
+            ><button id="original" class="primary" data-icon="download">Download</button>
+          </div>
+          <div id="editor" hidden></div>
+          <section id="sharing">
+            <h3>Link Format</h3>
+            <div class="segments" id="formats">
+              <button aria-pressed="true">Raw</button><button>Markdown</button><button>HTML</button
+              ><button>CDN</button>
+            </div>
+            <output id="result"></output>
+            <button class="secondary wide" id="copy" data-icon="copy">Copy Link</button>
+          </section>
+          <a id="github" target="_blank" rel="noopener noreferrer" data-icon="github">View on GitHub</a>
+          <div id="message" role="status"></div>
+        </aside>
+      </div>
+    </dialog>
     <footer>
-      <span class="status">Workspace</span><span id="status"></span
+      <span class="status">main</span><span id="status"></span
       ><button id="platform" data-icon="monitor"></button>
     </footer>
     <dialog id="modal" aria-labelledby="title">
@@ -182,21 +179,15 @@
         </p>
       </div>
       <div id="help">
-        <h2>Preview Files</h2>
+        <h2>Browse Your Library</h2>
         <p>
-          Drop files anywhere or use the Files panel. Select a file to inspect it. Use the percentage
-          button for actual size, or the corner icon to fit the canvas.
+          Choose a file type or open a folder. Search within the current view. Open a file, then use the
+          arrow keys to move between files. Press Escape to return to the gallery.
         </p>
-        <h2>Plan a Link</h2>
+        <h2>Edit a Copy</h2>
         <p>
-          Enter a repository you can write to, a branch and a folder. Choose a link format and copy the
-          result. Planned links work after the file is published to that exact path in a public
-          repository.
-        </p>
-        <h2>Publish</h2>
-        <p>
-          Continue on GitHub to choose the file again and commit it. Use the desktop app for batch
-          uploads, custom names and larger files.
+          Use Edit to adjust images, trim playable media or change text. Export a copy to your device. To
+          publish it, use Upload and review the change on GitHub. Originals stay untouched.
         </p>
         <a
           href="https://github.com/deathrashed/gupload#quick-start"
@@ -204,17 +195,6 @@
           rel="noopener"
           data-icon="book"
           >Desktop Guide</a
-        >
-      </div>
-      <div id="confirm">
-        <p>Review the destination for this file.</p>
-        <code id="target"></code>
-        <p>
-          On GitHub, select the same file again and review the commit. Use an existing folder, or create
-          it first. Anyone can see files in a public repository.
-        </p>
-        <a id="openGit" class="primary wide" target="_blank" rel="noopener noreferrer" data-icon="github"
-          >Open GitHub Upload</a
         >
       </div>
       <div id="feedback" role="status"></div>
