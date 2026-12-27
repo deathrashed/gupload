@@ -9,27 +9,26 @@
       content="Preview files and prepare GitHub upload links in your browser. Get gupload for Linux and macOS."
     />
     <title>gupload · Upload</title>
-    <link rel="icon" href="logo.svg" />
+    <link rel="icon" type="image/svg+xml" href="gupload.svg" />
     <link rel="stylesheet" href="style.css" />
+    <script defer src="icons.js"></script>
     <script defer src="common.js"></script>
-    <script defer src="workspace.js"></script>
+    <script defer src="/api/owner?asset=workspace.js"></script>
   </head>
   <body>
     <header>
-      <div class="brand"><img src="logo.svg" alt="" width="30" height="30" />gupload</div>
+      <a class="brand" href="/" title="Showcase"
+        ><img src="gupload.svg" alt="" width="30" height="30" />gupload</a
+      >
       <nav>
-        <a href="./" data-icon="grid">Gallery</a>
+        <a href="/studio" data-icon="grid">Studio</a>
         <button id="guide" data-icon="book">Guide</button>
       </nav>
-      <a
-        class="source"
-        aria-label="GitHub"
-        href="https://github.com/deathrashed/gupload"
-        target="_blank"
-        rel="noopener"
-        data-icon="github"
-        ><span>GitHub</span></a
-      >
+      <form class="source logout" method="post" action="/api/owner">
+        <button name="action" value="logout" aria-label="Sign Out" title="Sign Out" data-icon="shield">
+          <span>Sign Out</span>
+        </button>
+      </form>
       <button class="primary" id="install" data-icon="download">Get App</button>
     </header>
     <main>

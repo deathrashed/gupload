@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="32"
+   height="32"
+   viewBox="0 0 32 32"
+   version="1.1"
+   id="svg2"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs2" />
+  <!-- Icon from VSCode Icons by Roberto Huertas - https://github.com/vscode-icons/vscode-icons/blob/master/LICENSE -->
+  <path
+     fill="#dd4c35"
+     d="M 29.472,14.753 17.247,2.528 a 1.8,1.8 0 0 0 -2.55,0 l -2.539,2.539 3.22,3.22 a 2.141,2.141 0 0 1 2.712,2.73 l 3.1,3.1 a 2.143,2.143 0 1 1 -1.285,1.21 L 17.01,12.432 v 7.617 A 2.141,2.141 0 1 1 15.246,19.987 V 12.3 A 2.146,2.146 0 0 1 14.081,9.486 L 10.911,6.314 2.528,14.7 a 1.8,1.8 0 0 0 0,2.551 l 12.225,12.221 a 1.8,1.8 0 0 0 2.55,0 L 29.472,17.3 a 1.8,1.8 0 0 0 0,-2.551"
+     id="path1"
+     style="fill:#8e00c8;fill-opacity:1" />
+  <path
+     fill="#ffffff"
+     d="m 12.158,5.067 3.22,3.22 a 2.141,2.141 0 0 1 2.712,2.73 l 3.1,3.1 a 2.143,2.143 0 1 1 -1.285,1.21 L 17.01,12.432 v 7.617 A 2.141,2.141 0 1 1 15.246,19.987 V 12.3 A 2.146,2.146 0 0 1 14.081,9.486 l -3.17,-3.172"
+     id="path2" />
+</svg>

@@ -1,43 +1,10 @@
 'use strict'
-const repo = 'deathrashed/gupload'
-const rawHost = 'https://raw.githubusercontent.com/' + repo + '/main/'
-const types = { image: 'Images', video: 'Videos', audio: 'Audio', files: 'Other Files' }
-const reels = 'uploads/video/reels'
-let library = [],
-  visible = [],
-  current,
-  scope = '',
-  format = 'Raw',
-  snapshot = []
-const urlPath = (s) => s.split('/').map(encode).join('/')
-const titleCase = (name) => name.charAt(0).toUpperCase() + name.slice(1)
-const clock = (seconds) =>
-  Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
-function el(tag, text, cls) {
-  const node = document.createElement(tag)
-  if (text != null) node.textContent = text
-  if (cls) node.className = cls
-  return node
-}
-function kind(path) {
-  if (/\.(png|jpe?g|webp|avif|gif|svg|ico|bmp)$/i.test(path)) return 'image'
-  if (/\.(mp4|m4v|mov|webm|ogv)$/i.test(path)) return 'video'
-  if (/\.(mp3|m4a|wav|flac|oga|ogg|aac|opus)$/i.test(path)) return 'audio'
-  return 'files'
-}
-function entry(item, media) {
-  const { path, sha, size } = item
-  const duration = media.get(sha)
-  return {
-    path,
-    sha,
-    size,
-    duration,
-    poster: duration ? 'posters/' + sha + '.webp' : '',
-    name: path.split('/').pop(),
-    folder: path.slice(0, path.lastIndexOf('/')),
-    type: kind(path),
-    src: rawHost + urlPath(path),
+function libraryChanged() {
+  if (!scope) route()
+  else if (current?.local) navigation()
+  else {
+    navigation()
+    render()
   }
 }
 function link(text, dest, symbol, count) {
@@ -50,7 +17,7 @@ function link(text, dest, symbol, count) {
   if (count != null) a.append(el('small', count))
   a.onclick = () => {
     $('sidebar').classList.remove('opened')
-    if (scope === dest && $('search').value) {
+    if (scope === dest && ($('search').value || current?.local)) {
       $('search').value = ''
       render()
     }
@@ -163,10 +130,13 @@ function tile(file) {
     if (file.duration) face.append(el('span', clock(file.duration), 'duration'))
   }
   b.append(face, label)
-  b.onclick = () => openFile(file)
+  b.onclick = () => {
+    setView('workspace')
+    openFile(file)
+  }
   return b
 }
-function render() {
+function render(requested) {
   const query = $('search').value.trim().toLowerCase()
   const data = subset(scope)
   visible = data.filter((f) => !query || f.path.toLowerCase().includes(query))
@@ -194,7 +164,9 @@ function render() {
   $('tiles').replaceChildren(...visible.map(tile))
   if (!visible.length)
     $('tiles').append(el('p', query ? 'No matches in this view.' : 'No files in this folder.'))
-  $('scroll').scrollTop = 0
+  $('scroll').scrollTop = $('scroll').scrollLeft = 0
+  const keep = visible.find((file) => file.path === current?.path && file.sha === current.sha)
+  openFile(requested || keep || visible[0])
 }
 function route() {
   let dest
@@ -204,7 +176,6 @@ function route() {
     dest = ''
   }
   const requested = library.find((f) => f.path === dest)
-  if ($('viewer').open) $('viewer').close()
   scope =
     requested?.folder ||
     (['all', ...Object.keys(types), 'uploads'].includes(dest) || dest.startsWith('uploads/')
@@ -212,83 +183,59 @@ function route() {
       : 'all')
   $('search').value = ''
   navigation()
-  render()
-  if (requested) openFile(requested)
-}
-function populate(rows) {
-  const media = new Map(snapshot.filter((f) => f.duration).map((f) => [f.sha, f.duration]))
-  const next = rows
-    .filter(
-      (f) =>
-        f.path.startsWith('uploads/') &&
-        !f.path.split('/').some((part) => part === '..' || part === '.' || !part) &&
-        Number.isFinite(f.size),
-    )
-    .map((f) => entry(f, media))
-  if (!next.length) throw Error('Empty library')
-  if (
-    next.length === library.length &&
-    next.every((f, i) => library[i].sha === f.sha && library[i].path === f.path)
-  )
-    return
-  library = next
-  if (!scope) route()
-  else if (!$('viewer').open) {
-    navigation()
-    render()
-  }
-}
-async function refresh() {
-  $('refresh').disabled = true
-  $('status').textContent = 'Checking GitHub…'
-  try {
-    const response = await fetch(
-      'https://api.github.com/repos/' + repo + '/git/trees/main?recursive=1',
-      { cache: 'no-cache', signal: AbortSignal.timeout(15000) },
-    )
-    if (!response.ok) throw Error('GitHub unavailable')
-    const data = await response.json()
-    if (data.truncated) throw Error('Incomplete library')
-    populate(data.tree.filter((f) => f.type === 'blob' && f.mode !== '120000'))
-    $('status').textContent = 'GitHub · ' + library.length + (library.length === 1 ? ' file' : ' files')
-  } catch {
-    $('status').textContent = 'Offline index · ' + library.length + ' files'
-    if (!library.length) $('tiles').textContent = 'Library unavailable. Refresh to retry.'
-  } finally {
-    $('refresh').disabled = false
-  }
-}
-async function start() {
-  try {
-    snapshot = await (await fetch('catalog.json')).json()
-    populate(snapshot)
-  } catch {
-    snapshot = []
-  }
-  await refresh()
+  render(requested)
 }
 $('refresh').onclick = refresh
-$('sort').onchange = $('search').oninput = render
-for (const id of ['grid', 'list'])
-  $(id).onclick = () => {
-    $('tiles').classList.toggle('rows', id === 'list')
-    for (const key of ['grid', 'list']) $(key).setAttribute('aria-pressed', id === key)
+$('sort').onchange = $('search').oninput = () => render()
+function setView(mode) {
+  const gallery = mode !== 'workspace'
+  document.body.classList.toggle('browsing', gallery)
+  if (gallery) {
+    $('stage').querySelector('video,audio')?.pause()
+    $('tiles').classList.toggle('rows', mode === 'list')
   }
+  for (const key of ['workspace', 'gallery', 'grid', 'list']) {
+    $(key).setAttribute('aria-pressed', key === mode || (key === 'gallery' && gallery))
+  }
+  highlight()
+}
+for (const key of ['workspace', 'gallery', 'grid', 'list'])
+  $(key).onclick = () => setView(key === 'gallery' ? 'grid' : key)
+function highlight() {
+  $('prev').disabled = $('next').disabled = visible.length < 2
+  const idx = visible.indexOf(current)
+  $('position').textContent = current?.local
+    ? 'Local'
+    : idx < 0
+      ? '0 / 0'
+      : idx + 1 + ' / ' + visible.length
+  $('tiles').querySelector('[aria-pressed=true]')?.removeAttribute('aria-pressed')
+  const tile = $('tiles').children[idx]
+  if (tile) {
+    tile.setAttribute('aria-pressed', 'true')
+    if (!document.body.classList.contains('browsing')) {
+      const strip = $('scroll')
+      strip.scrollLeft = tile.offsetLeft - strip.clientWidth / 2 + tile.clientWidth / 2
+    }
+  }
+}
 $('browse').onclick = () => $('sidebar').classList.toggle('opened')
-$('scroll').onclick = () => $('sidebar').classList.remove('opened')
+$('collection').addEventListener('click', (e) => {
+  if (!e.target.closest('#browse')) $('sidebar').classList.remove('opened')
+})
+$('inspect').onclick = () => $('panel').scrollIntoView({ block: 'start' })
+$('backCanvas').onclick = () => window.scrollTo(0, 0)
+$('scroll').addEventListener(
+  'wheel',
+  (e) => {
+    if (e.deltaX || e.ctrlKey || e.shiftKey || document.body.classList.contains('browsing')) return
+    const before = $('scroll').scrollLeft
+    $('scroll').scrollLeft += e.deltaY
+    if ($('scroll').scrollLeft !== before) e.preventDefault()
+  },
+  { passive: false },
+)
 window.addEventListener('hashchange', route)
-function saveBlob(blob, name) {
-  const link = el('a')
-  link.download = name
-  link.href = URL.createObjectURL(blob)
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 60000)
-}
-async function getFile(f, signal) {
-  const response = await fetch(f.src, { signal })
-  if (!response.ok) throw Error('Download failed')
-  return response.blob()
-}
 $('original').onclick = async () => {
   const file = current
   $('original').disabled = true
@@ -300,7 +247,7 @@ $('original').onclick = async () => {
   } catch {
     if (file === current) $('message').textContent = 'Download failed. Try View on GitHub.'
   } finally {
-    $('original').disabled = false
+    if (file === current) $('original').disabled = false
   }
 }
 function share() {
@@ -316,38 +263,54 @@ $('formats').onclick = (e) => {
 }
 $('copy').onclick = () => copy($('result').textContent)
 function clearMedia() {
+  if (current?.local) URL.revokeObjectURL(current.src)
   stopEditing()
   const player = $('stage').querySelector('video,audio')
   if (player) {
     player.pause()
+    player.replaceChildren()
     player.removeAttribute('src')
     player.load()
   }
   $('stage').replaceChildren()
 }
+
+function detail(label, value) {
+  $('metadata').append(el('dt', label), el('dd', value))
+}
 function openFile(file) {
-  clearMedia()
-  current = file
-  const { name, type, path, src, size, folder, poster } = file
-  $('message').textContent = ''
-  $('filename').textContent = name
-  $('position').textContent = visible.indexOf(file) + 1 + ' / ' + visible.length
-  $('properties').replaceChildren(
-    el('b', name),
-    link(folder, folder, 'folder'),
-    el('small', bytes(size)),
-  )
-  $('properties').querySelector('a').onclick = () => {
-    $('viewer').close()
+  if (file && file.path === current?.path && file.sha === current.sha) {
+    current = file
+    highlight()
+    return
   }
+  clearMedia()
+  resetCanvas()
+  current = file
+  $('upload').href = 'upload.html' + (scope.startsWith('uploads') ? '?folder=' + encode(scope) : '')
+  highlight()
+  $('message').textContent = ''
+  $('metadata').replaceChildren()
+  $('properties').replaceChildren()
+  $('filename').textContent = file?.name || 'No File Selected'
+  $('sharing').hidden = $('original').disabled = $('github').hidden = !file
+  if (!file) {
+    $('stage').append(el('p', 'No files to display'))
+    return
+  }
+  const { name, type, path, src, size, folder, poster } = file
+  $('properties').append(file.local ? 'Local File' : link(folder, folder, 'folder'))
+  detail('Type', name.includes('.') ? name.split('.').pop().toUpperCase() : 'File')
+  detail('Size', bytes(size))
   $('github').href = 'https://github.com/' + repo + '/blob/main/' + urlPath(path)
-  $('edit').disabled = true
-  share()
+  $('sharing').hidden = $('github').hidden = !!file.local
+  if (!file.local) share()
   const stage = $('stage')
-  if (!$('viewer').open) $('viewer').showModal()
+  $('panel').scrollTop = 0
   function error() {
+    stopEditing()
+    resetCanvas()
     stage.replaceChildren(el('p', 'Preview unavailable. Download the original or open it on GitHub.'))
-    $('edit').disabled = true
   }
   if (type === 'video' || type === 'audio') {
     const player = el(type)
@@ -364,33 +327,27 @@ function openFile(file) {
     }
     player.onloadedmetadata = () => {
       if (!player.isConnected) return
-      $('properties').append(
-        el(
-          'small',
-          (player.videoWidth ? player.videoWidth + ' × ' + player.videoHeight + ' · ' : '') +
-            clock(player.duration),
-        ),
-      )
-      $('edit').disabled = false
+      if (player.videoWidth) detail('Dimensions', player.videoWidth + ' × ' + player.videoHeight)
+      detail('Duration', clock(player.duration))
+      if (videoOrAudioReady(player)) clipEditor(player)
     }
     player.onerror = () => {
       if (player.isConnected) error()
     }
     stage.append(player)
-    player.src = src
+    playback(player, file)
   } else if (type === 'image') {
     const img = new Image()
     img.crossOrigin = 'anonymous'
     img.alt = name
     img.onload = () => {
       if (!img.isConnected) return
-      $('properties').append(el('small', img.naturalWidth + ' × ' + img.naturalHeight + ' px'))
-      $('edit').disabled = false
+      detail('Dimensions', img.naturalWidth + ' × ' + img.naturalHeight)
+      imageEditor(img)
     }
     img.onerror = () => {
       if (img.isConnected) error()
     }
-    img.onclick = () => img.classList.toggle('actual')
     stage.append(img)
     img.src = src
   } else if (
@@ -404,7 +361,7 @@ function openFile(file) {
       .then((value) => {
         if (!text.isConnected) return
         text.textContent = value
-        $('edit').disabled = false
+        textEditor(text)
       })
       .catch(() => {
         if (text.isConnected) error()
@@ -412,22 +369,39 @@ function openFile(file) {
   } else error()
 }
 function move(step) {
-  if (!$('editor').hidden) return
+  if (!visible.length || cancelExport) return
   openFile(visible[(visible.indexOf(current) + step + visible.length) % visible.length])
 }
 $('next').onclick = () => move(1)
 $('prev').onclick = () => move(-1)
-$('dismiss').onclick = () => $('viewer').close()
-$('viewer').onclose = () => {
-  if (!$('viewer').open) {
-    clearMedia()
-    current = null
-  }
-}
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') $('sidebar').classList.remove('opened')
-  if (!$('viewer').open || /INPUT|TEXTAREA|VIDEO|AUDIO/.test(e.target.tagName)) return
+  if ($('modal').open) return
+  if (e.key === 'Escape') {
+    $('sidebar').classList.remove('opened')
+    if (document.body.classList.contains('focused')) $('focus').click()
+    else setView('workspace')
+  }
+  if (/INPUT|TEXTAREA|SELECT|VIDEO|AUDIO/.test(e.target.tagName) || e.altKey || e.metaKey || e.ctrlKey)
+    return
   if (e.key === 'ArrowRight') move(1)
   if (e.key === 'ArrowLeft') move(-1)
+  if (e.code === 'Space' && e.target.tagName !== 'BUTTON' && !$('transport').hidden) {
+    e.preventDefault()
+    $('play').click()
+  }
 })
-start()
+$('local').onchange = () => {
+  const file = $('local').files[0]
+  if (!file || cancelExport) return
+  $('local').value = ''
+  const type = file.type.split('/')[0]
+  if (!['image', 'video', 'audio'].includes(type)) {
+    $('message').textContent = 'Choose an image, video or audio track.'
+    return
+  }
+  setView('workspace')
+  const src = URL.createObjectURL(file)
+  openFile({ name: file.name, path: src, src, size: file.size, type, local: true, poster: '' })
+  if (type === 'audio') $('upload').href = 'upload.html?folder=uploads%2Fvideo%2Freels'
+}
+window.addEventListener('DOMContentLoaded', start)

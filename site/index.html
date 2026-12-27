@@ -2,203 +2,72 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#18181a" />
-    <meta
-      name="description"
-      content="Browse gupload images, videos, reels and audio. View, edit and download copies from the GitHub library."
-    />
-    <title>gupload · Gallery</title>
-    <link rel="icon" href="logo.svg" />
-    <link rel="stylesheet" href="style.css" />
-    <script defer src="common.js"></script>
-    <script defer src="gallery.js"></script>
-    <script defer src="edit.js"></script>
-    <link rel="stylesheet" href="gallery.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Showcase · gupload</title>
+    <link rel="icon" type="image/svg+xml" href="gupload.svg" />
+    <link rel="stylesheet" href="showcase.css" />
+    <script defer src="icons.js"></script>
+    <script defer src="library.js"></script>
+    <script defer src="showcase.js"></script>
   </head>
-  <body class="gallery">
+  <body>
     <header>
-      <div class="brand"><img src="logo.svg" alt="" width="30" height="30" />gupload</div>
-      <nav>
-        <a aria-current="page" href="./" data-icon="grid">Gallery</a>
-        <button id="guide" data-icon="book">Guide</button>
-      </nav>
-      <a
-        class="source"
-        aria-label="GitHub"
-        href="https://github.com/deathrashed/gupload/tree/main/uploads"
-        target="_blank"
-        rel="noopener"
-        data-icon="github"
-        ><span>GitHub</span></a
-      >
-      <button id="install" data-icon="monitor">Get App</button
-      ><a id="upload" href="upload.html" class="primary" data-icon="upload">Upload</a>
+      <div class="wrap">
+        <a class="brand" href="./"><img src="gupload.svg" width="32" height="32" alt="" />gupload</a>
+        <nav aria-label="Collections">
+          <a href="#all" data-icon="grid">Showcase</a
+          ><a href="#uploads/video/reels" data-icon="play">Reels</a
+          ><a href="#video" data-icon="video">Videos</a><a href="#image" data-icon="image">Images</a
+          ><a href="#audio" data-icon="audio">Audio</a>
+        </nav>
+        <a class="studio" href="/studio" data-icon="shield">Studio</a>
+      </div>
     </header>
-    <main>
-      <aside id="sidebar">
-        <div id="library"></div>
-        <div class="sectionTitle">Folders</div>
-        <div id="tree"></div>
-      </aside>
-      <section id="collection">
-        <div class="toolbar">
-          <button class="icon" id="browse" aria-label="Browse Folders" data-icon="folder"></button>
-          <div id="crumbs"></div>
-          <label class="field search" data-icon="search"
-            ><input
-              type="search"
-              placeholder="Search Files"
-              aria-label="Search Files"
-              id="search"
-              autocomplete="off"
-          /></label>
-          <button
-            class="icon"
-            id="refresh"
-            data-icon="refresh"
-            title="Refresh from GitHub"
-            aria-label="Refresh from GitHub"
-          ></button>
-        </div>
-        <div class="heading">
-          <h1 id="heading">Library</h1>
-          <span id="count"></span>
-          <select id="sort" aria-label="Sort Files">
-            <option value="library">Library Order</option>
-            <option value="name">Name A–Z</option>
-            <option value="large">Largest First</option>
-            <option value="small">Smallest First</option>
-          </select>
-          <button
-            id="grid"
-            class="icon"
-            title="Grid View"
-            aria-label="Grid View"
-            data-icon="grid"
-            aria-pressed="true"
-          ></button>
-          <button
-            id="list"
-            class="icon"
-            title="List View"
-            aria-label="List View"
-            data-icon="list"
-            aria-pressed="false"
-          ></button>
-        </div>
-        <div id="scroll">
-          <div id="folders"></div>
-          <div id="tiles" aria-label="Files">Loading Library…</div>
-        </div>
-      </section>
-    </main>
-    <dialog id="viewer" aria-labelledby="filename">
-      <div class="bar">
-        <button
-          id="prev"
-          class="icon"
-          aria-label="Previous File"
-          title="Previous File"
-          data-icon="left"
-        ></button>
-        <button
-          id="next"
-          class="icon"
-          aria-label="Next File"
-          title="Next File"
-          data-icon="right"
-        ></button>
-        <span id="position"></span><strong id="filename"></strong>
-        <button
-          id="dismiss"
-          class="icon"
-          data-icon="close"
-          aria-label="Close Preview"
-          title="Close Preview"
-        ></button>
-      </div>
-      <div class="workbench">
-        <div class="canvas" id="stage"></div>
-        <aside id="panel">
-          <h2 data-icon="sliders">Inspector</h2>
-          <div id="properties"></div>
-          <div class="buttons">
-            <button id="edit" class="secondary" data-icon="edit">Edit</button
-            ><button id="original" class="primary" data-icon="download">Download</button>
+    <main class="wrap">
+      <section id="feature" hidden aria-label="Featured Reels">
+        <img id="wash" alt="" />
+        <div class="story">
+          <small class="tag"><i></i> Featured Reel</small>
+          <h2 id="track"></h2>
+          <p id="artist"></p>
+          <div class="actions">
+            <button class="primary" id="watch" data-icon="play">Play Reel</button
+            ><button id="nextFeature" aria-label="Next Featured Reel" data-icon="right"></button
+            ><span id="featureCount"></span>
           </div>
-          <div id="editor" hidden></div>
-          <section id="sharing">
-            <h3>Link Format</h3>
-            <div class="segments" id="formats">
-              <button aria-pressed="true">Raw</button><button>Markdown</button><button>HTML</button
-              ><button>CDN</button>
-            </div>
-            <output id="result"></output>
-            <button class="secondary wide" id="copy" data-icon="copy">Copy Link</button>
-          </section>
-          <a id="github" target="_blank" rel="noopener noreferrer" data-icon="github">View on GitHub</a>
-          <div id="message" role="status"></div>
-        </aside>
+        </div>
+        <div id="stack"></div>
+      </section>
+      <div class="title">
+        <h1 id="heading">Showcase</h1>
+        <span id="count"></span>
+        <label data-icon="search"
+          ><input id="search" type="search" aria-label="Search Files" placeholder="Search Files"
+        /></label>
+        <select id="sort" aria-label="Sort Files">
+          <option value="default">Featured</option>
+          <option value="name">Name A–Z</option>
+          <option value="size">Largest First</option>
+        </select>
+      </div>
+      <div id="tiles">Loading…</div>
+      <footer>
+        <span id="status" role="status"></span
+        ><button id="refresh" aria-label="Refresh from GitHub" data-icon="refresh"></button>
+      </footer>
+    </main>
+    <dialog id="lightbox" aria-labelledby="caption">
+      <div class="toolbar">
+        <strong id="caption"></strong>
+        <button id="prev" aria-label="Previous File" data-icon="left"></button
+        ><button id="next" aria-label="Next File" data-icon="right"></button
+        ><button id="close" aria-label="Close" data-icon="close"></button>
+      </div>
+      <div id="screen"></div>
+      <div class="toolbar">
+        <span id="info" role="status"></span><button id="share" data-icon="copy">Copy Link</button
+        ><button class="primary" id="original" data-icon="download">Download</button>
       </div>
     </dialog>
-    <footer>
-      <span class="status">main</span><span id="status"></span
-      ><button id="platform" data-icon="monitor"></button>
-    </footer>
-    <dialog id="modal" aria-labelledby="title">
-      <div class="bar">
-        <h1 id="title"></h1>
-        <button id="close" class="icon" aria-label="Close" data-icon="close"></button>
-      </div>
-      <div id="setup">
-        <div class="segments">
-          <button id="linux" data-icon="linux">Linux</button
-          ><button id="macos" data-icon="apple">macOS</button>
-        </div>
-        <h2 id="integration"></h2>
-        <p id="actions"></p>
-        <a id="download" class="primary wide" data-icon="download"></a>
-        <p>
-          Requires Python 3.9+ and Bash. Run these commands from the download folder. Keep the extracted
-          folder in place.
-        </p>
-        <div class="code">
-          <pre id="commands"></pre>
-          <button
-            class="icon"
-            aria-label="Copy Commands"
-            title="Copy Commands"
-            id="copyCommands"
-            data-icon="copy"
-          ></button>
-        </div>
-        <p>
-          Set owner, repo and branch in <code>~/.config/gupload/config.json</code>. Sign in with
-          <code>gh auth login</code>. Run <code>gupload --menu</code> to start.
-        </p>
-      </div>
-      <div id="help">
-        <h2>Browse Your Library</h2>
-        <p>
-          Choose a file type or open a folder. Search within the current view. Open a file, then use the
-          arrow keys to move between files. Press Escape to return to the gallery.
-        </p>
-        <h2>Edit a Copy</h2>
-        <p>
-          Use Edit to adjust images, trim playable media or change text. Export a copy to your device. To
-          publish it, use Upload and review the change on GitHub. Originals stay untouched.
-        </p>
-        <a
-          href="https://github.com/deathrashed/gupload#quick-start"
-          target="_blank"
-          rel="noopener"
-          data-icon="book"
-          >Desktop Guide</a
-        >
-      </div>
-      <div id="feedback" role="status"></div>
-    </dialog>
-    <div id="toast" role="status"></div>
   </body>
 </html>
